@@ -31,6 +31,16 @@
 $ npm install
 ```
 
+For local development, create `.env` from `.env.example`, then start PostgreSQL and Redis:
+
+```powershell
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+docker compose up -d
+npm run start:dev
+```
+
+The example connection URLs use the host ports published by `docker-compose.yml`. If you change the database or Redis credentials, update the matching URL and Compose variables in `.env` as well.
+
 ## Compile and run the project
 
 ```bash
