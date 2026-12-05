@@ -1,0 +1,13 @@
+export const EVENT_NAMES = {
+  ORDER_PLACED: 'order.placed',
+  ORDER_CANCELLED: 'order.cancelled',
+  ORDER_EXPIRED: 'order.expired',
+  INVENTORY_RESERVED: 'inventory.reserved',
+  INVENTORY_INSUFFICIENT: 'inventory.insufficient',
+  INVENTORY_RELEASED: 'inventory.released',
+  PAYMENT_COMPLETED: 'payment.completed',
+  PAYMENT_FAILED: 'payment.failed',
+  SHIPMENT_DISPATCHED: 'shipment.dispatched',
+} as const;
+
+export type EventName = (typeof EVENT_NAMES)[keyof typeof EVENT_NAMES];
