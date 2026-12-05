@@ -28,6 +28,7 @@ export class IdempotencyService {
         return false;
       }
 
+      // If we reach this point, the claim was successful, and we can safely execute the handler.
       await fn(manager);
       return true;
     });
