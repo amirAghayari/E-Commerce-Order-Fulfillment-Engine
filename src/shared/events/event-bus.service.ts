@@ -11,6 +11,7 @@ export class EventBusService {
     eventName: K,
     payload: EventPayloads[K],
   ): Promise<void> {
+    // emitAsync : wait for all listeners to complete before returning
     await this.eventEmitter.emitAsync(eventName, payload);
   }
 }
