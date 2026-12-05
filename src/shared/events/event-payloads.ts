@@ -1,0 +1,69 @@
+import { EVENT_NAMES } from './event-names.js';
+
+export interface EventMetadata {
+  eventId: string;
+  occurredAt: string; 
+}
+
+export interface OrderItemPayload {
+  productId: string;
+  quantity: number;
+}
+
+export interface OrderPlacedPayload extends EventMetadata {
+  orderId: string;
+  userId: string;
+  items: readonly OrderItemPayload[];
+  amountMinor: number;
+}
+
+export interface OrderCancelledPayload extends EventMetadata {
+  orderId: string;
+}
+
+export interface OrderExpiredPayload extends EventMetadata {
+  orderId: string;
+}
+
+export interface InventoryReservedPayload extends EventMetadata {
+  orderId: string;
+}
+
+export interface InventoryInsufficientPayload extends EventMetadata {
+  orderId: string;
+  unavailableProductIds: readonly string[];
+}
+
+export interface InventoryReleasedPayload extends EventMetadata {
+  orderId: string;
+}
+
+export interface PaymentCompletedPayload extends EventMetadata {
+  orderId: string;
+  userId: string;
+  amountMinor: number;
+}
+
+export interface PaymentFailedPayload extends EventMetadata {
+  orderId: string;
+  userId: string;
+  amountMinor: number;
+  reason: string;
+}
+
+export interface ShipmentDispatchedPayload extends EventMetadata {
+  orderId: string;
+  trackingCode: string;
+}
+
+export interface EventPayloads {
+  [EVENT_NAMES.ORDER_PLACED]: OrderPlacedPayload;
+  [EVENT_NAMES.ORDER_CANCELLED]: OrderCancelledPayload;
+  [EVENT_NAMES.ORDER_EXPIRED]: OrderExpiredPayload;
+  [EVENT_NAMES.INVENTORY_RESERVED]: InventoryReservedPayload;
+  [EVENT_NAMES.INVENTORY_INSUFFICIENT]: InventoryInsufficientPayload;
+  [EVENT_NAMES.INVENTORY_RELEASED]: InventoryReleasedPayload;
+  [EVENT_NAMES.PAYMENT_COMPLETED]: PaymentCompletedPayload;
+  [EVENT_NAMES.PAYMENT_FAILED]: PaymentFailedPayload;
+  [EVENT_NAMES.SHIPMENT_DISPATCHED]: ShipmentDispatchedPayload;
+}
