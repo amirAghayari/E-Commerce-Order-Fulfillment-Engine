@@ -7,6 +7,7 @@ import { RedisModule } from './shared/redis/redis.module.js';
 import { DatabaseModule } from './shared/database/database.module.js';
 import { EventsModule } from './shared/events/events.module.js';
 import { IdempotencyModule } from './shared/idempotency/idempotency.module.js';
+import { CatalogInventoryModule } from './modules/catalog-inventory/catalog-inventory.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -28,6 +29,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     RedisModule,
     EventsModule,
     IdempotencyModule,
+    CatalogInventoryModule,
   ],
   controllers: [AppController],
   providers: [AppService],
