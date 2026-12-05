@@ -5,6 +5,8 @@ import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { RedisModule } from './shared/redis/redis.module.js';
 import { DatabaseModule } from './shared/database/database.module.js';
+import { EventsModule } from './shared/events/events.module.js';
+import { IdempotencyModule } from './shared/idempotency/idempotency.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -24,6 +26,8 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     }),
     DatabaseModule,
     RedisModule,
+    EventsModule,
+    IdempotencyModule,
   ],
   controllers: [AppController],
   providers: [AppService],
