@@ -1,0 +1,99 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { CreateProductDto } from './dto/create-product.dto.js';
+import { UpdateProductDto } from './dto/update-product.dto.js';
+import type { StockReservationItem } from '../domain/stock-reservation.js';
+import { Product } from '../infrastructure/product.entity.js';
+import { ProductRepository } from '../infrastructure/product.repository.js';
+import { StockReservationRepository } from '../infrastructure/stock-reservation.repository.js';
+
+const MAX_POSTGRES_INTEGER = 2_147_483_647;
+
+@Injectable()
+export class CatalogInventoryService {
+  constructor(
+    private readonly products: ProductRepository,
+    private readonly reservations: StockReservationRepository,
+  ) {}
+
+  createProduct(input: CreateProductDto): Promise<Product> {
+    return this.products.create(input);
+  }
+  findAllProducts(): Promise<Product[]> {
+    return this.products.findAll();
+  }
+
+  async findProduct(productId: string): Promise<Product> {
+    const product = await this.products.findById(productId);
+    if (!product)
+      throw new NotFoundException(`Product ${productId} was not found`);
+    return product;
+  }
+
+  async updateProduct(
+    productId: string,
+    input: UpdateProductDto,
+  ): Promise<Product> {
+    const product = await this.products.update(productId, input);
+    if (!product)
+      throw new NotFoundException(`Product ${productId} was not found`);
+    return product;
+  }
+
+  async deleteProduct(productId: string): Promise<void> {
+    if ((await this.products.delete(productId)) === 'missing')
+      throw new NotFoundException(`Product ${productId} was not found`);
+  }
+
+  async reserveStock(
+    orderId: string,
+    items: readonly StockReservationItem[],
+  ): Promise<void> {
+    this.validateOrderId(orderId);
+    const result = await this.reservations.reserve(
+      orderId,
+      this.normalizeItems(items),
+    );
+    if (result === 'different-reservation') {
+      throw new ConflictException(
+        `Order ${orderId} already has a different stock reservation`,
+      );
+    }
+  }
+
+  async releaseStock(orderId: string): Promise<void> {
+    this.validateOrderId(orderId);
+    await this.reservations.release(orderId);
+  }
+
+  private validateOrderId(orderId: string): void {
+    if (!orderId.trim())
+      throw new BadRequestException('orderId must be non-empty');
+  }
+
+  private normalizeItems(
+    items: readonly StockReservationItem[],
+  ): StockReservationItem[] {
+    if (items.length === 0)
+      throw new BadRequestException('At least one item is required');
+    const quantitiesByProduct = new Map<string, number>();
+    for (const { productId, quantity } of items) {
+      if (!productId || !Number.isSafeInteger(quantity) || quantity <= 0) {
+        throw new BadRequestException(
+          'Each item must have a productId and a positive integer quantity',
+        );
+      }
+      const total = (quantitiesByProduct.get(productId) ?? 0) + quantity;
+      if (!Number.isSafeInteger(total) || total > MAX_POSTGRES_INTEGER)
+        throw new BadRequestException('Requested quantity is too large');
+      quantitiesByProduct.set(productId, total);
+    }
+    return [...quantitiesByProduct]
+      .map(([productId, quantity]) => ({ productId, quantity }))
+      .sort((a, b) => a.productId.localeCompare(b.productId));
+  }
+}
