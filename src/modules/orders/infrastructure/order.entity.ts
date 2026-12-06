@@ -1,0 +1,42 @@
+import {
+  Check,
+  Column,
+  CreateDateColumn,
+  Entity,
+  OneToMany,
+  PrimaryGeneratedColumn,
+  VersionColumn,
+} from 'typeorm';
+import type { Relation } from 'typeorm';
+import { OrderStatus } from '../domain/order.js';
+import { OrderItemEntity } from './order-item.entity.js';
+
+@Entity('orders')
+@Check('CHK_orders_total_minor_non_negative', '"total_minor" >= 0')
+@Check('CHK_orders_version_positive', '"version" > 0')
+export class OrderEntity {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ name: 'user_id', type: 'text' })
+  userId!: string;
+
+  @Column({
+    type: 'varchar',
+    length: 32,
+    default: OrderStatus.PENDING,
+  })
+  status!: OrderStatus;
+
+  @Column({ name: 'total_minor', type: 'integer' })
+  totalMinor!: number;
+
+  @OneToMany(() => OrderItemEntity, (item) => item.order, { cascade: true })
+  items!: Relation<OrderItemEntity[]>;
+
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  createdAt!: Date;
+
+  @VersionColumn({ type: 'integer', default: 1 })
+  version!: number;
+}
