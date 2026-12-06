@@ -31,6 +31,10 @@
 $ npm install
 ```
 
+## API documentation
+
+After starting the application, open [http://localhost:3000/api/docs](http://localhost:3000/api/docs) for the Swagger UI and OpenAPI documentation.
+
 For local development, create `.env` from `.env.example`, then start PostgreSQL and Redis:
 
 ```powershell
