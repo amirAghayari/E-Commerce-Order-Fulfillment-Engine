@@ -15,6 +15,7 @@ interface StoredReservation {
 export class StockReservationRepository {
   constructor(private readonly dataSource: DataSource) {}
 
+  //  this method is used to reserve stock for a given order. It takes an orderId and an array of StockReservationItem objects, which contain the productId and quantity to be reserved..
   async reserve(
     orderId: string,
     items: readonly StockReservationItem[],
@@ -64,6 +65,7 @@ export class StockReservationRepository {
     });
   }
 
+  // this method is used for releasing stock reservations for a given order. It takes an orderId and performs a transaction to delete the stock reservations associated with that order and update the available and reserved stock for each product accordingly.
   async release(orderId: string): Promise<void> {
     await this.dataSource.transaction(async (manager) => {
       await this.lockOrder(manager, orderId);
@@ -91,12 +93,15 @@ export class StockReservationRepository {
     manager: EntityManager,
     orderId: string,
   ): Promise<void> {
+    // pg_advisory_xact_lock is used to prevent concurrent operations on the same order.
+    // The lock is automatically released when the transaction is committed or rolled back.
     await manager.query(
       'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
       [orderId],
     );
   }
 
+  // this method is used to execute a query and return the resulting rows. It takes an EntityManager, a query string, and an array of parameters. It uses the query runner to execute the query and returns the records from the result.
   private async queryReturningRows<Row>(
     manager: EntityManager,
     query: string,

@@ -19,9 +19,9 @@ import { UpdateProductDto } from '../application/dto/update-product.dto.js';
 @Controller('products')
 @UsePipes(
   new ValidationPipe({
-    whitelist: true,
-    forbidNonWhitelisted: true,
-    transform: true,
+    whitelist: true, // Ignore properties that do not have any decorators in the DTO class.
+    forbidNonWhitelisted: true, // Throw an error if any properties that do not have any decorators in the DTO class are present in the request body.
+    transform: true, // Automatically transform payloads to be objects typed according to their DTO classes.
   }),
 )
 export class CatalogInventoryController {

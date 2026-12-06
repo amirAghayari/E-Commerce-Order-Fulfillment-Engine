@@ -75,6 +75,7 @@ export class CatalogInventoryService {
       throw new BadRequestException('orderId must be non-empty');
   }
 
+  // this method is used to normalize the stock reservation items. It takes an array of StockReservationItem objects and performs validation checks on each item. It ensures that each item has a valid productId and a positive integer quantity. It also checks for duplicate productIds and sums their quantities. If any validation fails, it throws a BadRequestException with an appropriate error message. Finally, it returns a sorted array of normalized StockReservationItem objects.
   private normalizeItems(
     items: readonly StockReservationItem[],
   ): StockReservationItem[] {
@@ -87,6 +88,7 @@ export class CatalogInventoryService {
           'Each item must have a productId and a positive integer quantity',
         );
       }
+      // Check for duplicate productIds and sum their quantities
       const total = (quantitiesByProduct.get(productId) ?? 0) + quantity;
       if (!Number.isSafeInteger(total) || total > MAX_POSTGRES_INTEGER)
         throw new BadRequestException('Requested quantity is too large');
