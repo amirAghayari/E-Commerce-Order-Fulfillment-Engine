@@ -2,7 +2,7 @@ import { EVENT_NAMES } from './event-names.js';
 
 export interface EventMetadata {
   eventId: string;
-  occurredAt: string; 
+  occurredAt: string;
 }
 
 export interface OrderItemPayload {
@@ -56,6 +56,20 @@ export interface ShipmentDispatchedPayload extends EventMetadata {
   trackingCode: string;
 }
 
+export interface CatalogPricesRequestedPayload extends EventMetadata {
+  requestId: string;
+  productIds: readonly string[];
+}
+
+export interface CatalogPricesResponse {
+  requestId: string;
+  products: readonly {
+    productId: string;
+    unitPriceMinor: number;
+  }[];
+  missingProductIds: readonly string[];
+}
+
 export interface EventPayloads {
   [EVENT_NAMES.ORDER_PLACED]: OrderPlacedPayload;
   [EVENT_NAMES.ORDER_CANCELLED]: OrderCancelledPayload;
@@ -66,4 +80,9 @@ export interface EventPayloads {
   [EVENT_NAMES.PAYMENT_COMPLETED]: PaymentCompletedPayload;
   [EVENT_NAMES.PAYMENT_FAILED]: PaymentFailedPayload;
   [EVENT_NAMES.SHIPMENT_DISPATCHED]: ShipmentDispatchedPayload;
+  [EVENT_NAMES.CATALOG_PRICES_REQUESTED]: CatalogPricesRequestedPayload;
+}
+
+export interface EventResponses {
+  [EVENT_NAMES.CATALOG_PRICES_REQUESTED]: CatalogPricesResponse;
 }
