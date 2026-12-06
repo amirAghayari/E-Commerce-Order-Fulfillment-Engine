@@ -1,6 +1,6 @@
 import { ConflictException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { QueryFailedError, Repository } from 'typeorm';
+import { In, QueryFailedError, Repository } from 'typeorm';
 import { Product } from './product.entity.js';
 
 @Injectable()
@@ -22,6 +22,16 @@ export class ProductRepository {
   }
   findById(productId: string): Promise<Product | null> {
     return this.products.findOneBy({ id: productId });
+  }
+
+  findPricesByIds(
+    productIds: readonly string[],
+  ): Promise<Pick<Product, 'id' | 'priceMinor'>[]> {
+    if (productIds.length === 0) return Promise.resolve([]);
+    return this.products.find({
+      select: { id: true, priceMinor: true },
+      where: { id: In([...productIds]) },
+    });
   }
 
   async update(

@@ -34,6 +34,16 @@ export class CatalogInventoryService {
     return product;
   }
 
+  async findPrices(
+    productIds: readonly string[],
+  ): Promise<{ productId: string; unitPriceMinor: number }[]> {
+    const products = await this.products.findPricesByIds(productIds);
+    return products.map(({ id, priceMinor }) => ({
+      productId: id,
+      unitPriceMinor: priceMinor,
+    }));
+  }
+
   async updateProduct(
     productId: string,
     input: UpdateProductDto,
