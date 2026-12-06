@@ -67,13 +67,17 @@ $ npm run test:e2e
 $ npm run test:cov
 ```
 
-The inventory concurrency integration test runs when `CATALOG_TEST_DATABASE_URL` points to a disposable PostgreSQL database. It creates and removes a uniquely named temporary schema.
+The inventory concurrency and Orders persistence integration tests run when `CATALOG_TEST_DATABASE_URL` points to a disposable PostgreSQL database. Each test creates and removes a uniquely named temporary schema.
 
 Apply database migrations with:
 
 ```bash
 npm run db:run
 ```
+
+## Orders
+
+Create an order with `POST /orders` and a `userId` plus `items` containing `productId` and `quantity`. Orders synchronously requests authoritative prices through its pricing port and the typed Catalog event contract, stores those prices as item snapshots, calculates totals, persists the order and items, then emits `order.placed`. Client-supplied prices are rejected.
 
 ## Deployment
 
