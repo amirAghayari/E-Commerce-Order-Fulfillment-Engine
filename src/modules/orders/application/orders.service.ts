@@ -94,7 +94,20 @@ export class OrdersService {
       amountMinor: order.totalMinor,
     });
 
-    return this.toResponse(order);
+    const updatedOrder = await this.orders.findById(order.id);
+    if (!updatedOrder) {
+      throw new Error(`Created order ${order.id} could not be reloaded`);
+    }
+
+    return this.toResponse(updatedOrder);
+  }
+
+  async handleInventoryReserved(orderId: string): Promise<void> {
+    await this.orders.transition(orderId, OrderStatus.AWAITING_PAYMENT);
+  }
+
+  async handleInventoryInsufficient(orderId: string): Promise<void> {
+    await this.orders.transition(orderId, OrderStatus.FAILED);
   }
 
   private toResponse(order: OrderEntity): OrderResponse {

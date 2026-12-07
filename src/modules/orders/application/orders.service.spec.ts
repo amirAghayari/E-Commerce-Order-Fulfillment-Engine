@@ -26,6 +26,7 @@ describe('OrdersService', () => {
     };
     const orderRepository = {
       create: vi.fn().mockResolvedValue(order),
+      findById: vi.fn().mockResolvedValue(order),
     };
     const eventBus = {
       emit: vi.fn().mockResolvedValue(undefined),
