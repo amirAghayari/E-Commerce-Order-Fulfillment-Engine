@@ -1,4 +1,3 @@
-import { ConflictException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { CreateCatalogInventory1764970000000 } from '../../../shared/database/migrations/1764970000000-CreateCatalogInventory.js';
@@ -6,6 +5,7 @@ import { CatalogInventoryService } from './catalog-inventory.service.js';
 import { Product } from '../infrastructure/product.entity.js';
 import { ProductRepository } from '../infrastructure/product.repository.js';
 import { StockReservationRepository } from '../infrastructure/stock-reservation.repository.js';
+import { InsufficientStockError } from '../domain/insufficient-stock.error.js';
 
 const databaseUrl = process.env.CATALOG_TEST_DATABASE_URL;
 const describeWithDatabase = databaseUrl ? describe : describe.skip;
@@ -114,7 +114,9 @@ describeWithDatabase('CatalogInventoryService (PostgreSQL)', () => {
       reservationCount: 10,
     });
     expect(
-      rejected.every((result) => result.reason instanceof ConflictException),
+      rejected.every(
+        (result) => result.reason instanceof InsufficientStockError,
+      ),
     ).toBe(true);
   });
 

@@ -1,10 +1,8 @@
-import {
-  ConflictException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import type { StockReservationItem } from '../domain/stock-reservation.js';
+import { InsufficientStockError } from '../domain/insufficient-stock.error.js';
+import { ProductNotFoundError } from '../domain/product-not-found.error.js';
 
 interface StoredReservation {
   productId: string;
@@ -49,12 +47,8 @@ export class StockReservationRepository {
             [item.productId],
           );
           if (exists.length === 0)
-            throw new NotFoundException(
-              `Product ${item.productId} was not found`,
-            );
-          throw new ConflictException(
-            `Insufficient stock for product ${item.productId}`,
-          );
+            throw new ProductNotFoundError(item.productId);
+          throw new InsufficientStockError(item.productId);
         }
         await manager.query(
           'INSERT INTO stock_reservations (order_id, product_id, quantity) VALUES ($1, $2, $3)',
@@ -66,14 +60,16 @@ export class StockReservationRepository {
   }
 
   // this method is used for releasing stock reservations for a given order. It takes an orderId and performs a transaction to delete the stock reservations associated with that order and update the available and reserved stock for each product accordingly.
-  async release(orderId: string): Promise<void> {
-    await this.dataSource.transaction(async (manager) => {
+  async release(orderId: string): Promise<boolean> {
+    return this.dataSource.transaction(async (manager) => {
       await this.lockOrder(manager, orderId);
       const reservations = await this.queryReturningRows<StoredReservation>(
         manager,
         'DELETE FROM stock_reservations WHERE order_id = $1 RETURNING product_id AS "productId", quantity',
         [orderId],
       );
+      if (reservations.length === 0) return false;
+
       reservations.sort((a, b) => a.productId.localeCompare(b.productId));
       for (const reservation of reservations) {
         const updated = await this.queryReturningRows<{ id: string }>(
@@ -86,6 +82,8 @@ export class StockReservationRepository {
             `Stock reservation for order ${orderId} is inconsistent`,
           );
       }
+
+      return true;
     });
   }
 
