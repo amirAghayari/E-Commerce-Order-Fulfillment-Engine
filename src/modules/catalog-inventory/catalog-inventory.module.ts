@@ -6,6 +6,7 @@ import { Product } from './infrastructure/product.entity.js';
 import { ProductRepository } from './infrastructure/product.repository.js';
 import { StockReservationRepository } from './infrastructure/stock-reservation.repository.js';
 import { CatalogPricingListener } from './listeners/catalog-pricing.listener.js';
+import { CatalogInventoryListener } from './listeners/catalog-inventory.listener.js';
 import { EventsModule } from '../../shared/events/events.module.js';
 
 @Module({
@@ -16,6 +17,7 @@ import { EventsModule } from '../../shared/events/events.module.js';
     ProductRepository,
     StockReservationRepository,
     CatalogPricingListener,
+    CatalogInventoryListener,
   ],
 })
 export class CatalogInventoryModule {}

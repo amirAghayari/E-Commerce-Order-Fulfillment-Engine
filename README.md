@@ -83,6 +83,8 @@ npm run db:run
 
 Create an order with `POST /orders` and a `userId` plus `items` containing `productId` and `quantity`. Orders synchronously requests authoritative prices through its pricing port and the typed Catalog event contract, stores those prices as item snapshots, calculates totals, persists the order and items, then emits `order.placed`. Client-supplied prices are rejected.
 
+Inventory listens for `order.placed`, reserves stock atomically, and synchronously emits `inventory.reserved` or `inventory.insufficient` to update the order to `AWAITING_PAYMENT` or `FAILED`. `order.cancelled` and `order.expired` release reservations and emit `inventory.released`.
+
 ## Deployment
 
 When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
