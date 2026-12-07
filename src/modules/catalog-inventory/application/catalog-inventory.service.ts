@@ -75,9 +75,9 @@ export class CatalogInventoryService {
     }
   }
 
-  async releaseStock(orderId: string): Promise<void> {
+  async releaseStock(orderId: string): Promise<boolean> {
     this.validateOrderId(orderId);
-    await this.reservations.release(orderId);
+    return this.reservations.release(orderId);
   }
 
   private validateOrderId(orderId: string): void {
