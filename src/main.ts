@@ -10,7 +10,7 @@ async function bootstrap() {
   const config = new DocumentBuilder()
     .setTitle('E-Commerce Order Fulfillment Engine API')
     .setDescription(
-      'API for product catalog and inventory management, and order creation.',
+      'API for product catalog, inventory, order creation, and wallet funding and order payments. Wallet and payment demo endpoints are available only in development and test environments.',
     )
     .setVersion('0.0.1')
     .build();
