@@ -1,0 +1,230 @@
+import { randomUUID } from 'node:crypto';
+import { Test, TestingModule } from '@nestjs/testing';
+import { DataSource } from 'typeorm';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { OrderStatus } from '../../orders/domain/order.js';
+import { OrderEntity } from '../../orders/infrastructure/order.entity.js';
+import { OrderItemEntity } from '../../orders/infrastructure/order-item.entity.js';
+import { OrdersModule } from '../../orders/orders.module.js';
+import { CreateOrders1764980000000 } from '../../../shared/database/migrations/1764980000000-CreateOrders.js';
+import { EventsModule } from '../../../shared/events/events.module.js';
+import { EventBusService } from '../../../shared/events/event-bus.service.js';
+import { EVENT_NAMES } from '../../../shared/events/event-names.js';
+import { CreatePaymentsWallet1764990000000 } from '../../../shared/database/migrations/1764990000000-CreatePaymentsWallet.js';
+import { PaymentEntity } from '../infrastructure/payment.entity.js';
+import { WalletEntity } from '../infrastructure/wallet.entity.js';
+import { WalletTransactionEntity } from '../infrastructure/wallet-transaction.entity.js';
+import { PaymentsWalletModule } from '../payments-wallet.module.js';
+import { PaymentsWalletService } from './payments-wallet.service.js';
+
+const databaseUrl = process.env.CATALOG_TEST_DATABASE_URL;
+const describeWithDatabase = databaseUrl ? describe : describe.skip;
+
+describeWithDatabase('PaymentsWallet integration (PostgreSQL)', () => {
+  let moduleRef: TestingModule;
+  let dataSource: DataSource;
+  let schemaName: string;
+  let payments: PaymentsWalletService;
+  let eventBus: EventBusService;
+
+  const userId = 'payment-test-user';
+
+  beforeAll(async () => {
+    schemaName = `payments_test_${randomUUID().replaceAll('-', '')}`;
+
+    const adminDataSource = new DataSource({
+      type: 'postgres',
+      url: databaseUrl,
+    });
+    await adminDataSource.initialize();
+    try {
+      await adminDataSource.query(`CREATE SCHEMA "${schemaName}"`);
+    } finally {
+      await adminDataSource.destroy();
+    }
+
+    const entities = [
+      OrderEntity,
+      OrderItemEntity,
+      WalletEntity,
+      WalletTransactionEntity,
+      PaymentEntity,
+    ];
+    const migrationsDataSource = new DataSource({
+      type: 'postgres',
+      url: databaseUrl,
+      entities,
+      migrations: [
+        CreateOrders1764980000000,
+        CreatePaymentsWallet1764990000000,
+      ],
+      extra: { options: `-c search_path=${schemaName}` },
+      synchronize: false,
+      migrationsRun: false,
+    });
+    await migrationsDataSource.initialize();
+    try {
+      await migrationsDataSource.runMigrations();
+    } finally {
+      await migrationsDataSource.destroy();
+    }
+
+    moduleRef = await Test.createTestingModule({
+      imports: [
+        TypeOrmModule.forRoot({
+          type: 'postgres',
+          url: databaseUrl,
+          entities,
+          extra: { options: `-c search_path=${schemaName}` },
+          synchronize: false,
+          migrationsRun: false,
+        }),
+        EventsModule,
+        OrdersModule,
+        PaymentsWalletModule,
+      ],
+    }).compile();
+    await moduleRef.init();
+
+    dataSource = moduleRef.get(DataSource);
+    payments = moduleRef.get(PaymentsWalletService);
+    eventBus = moduleRef.get(EventBusService);
+  });
+
+  beforeEach(async () => {
+    await dataSource.query(
+      'TRUNCATE wallet_transactions, payments, wallets, order_items, orders CASCADE',
+    );
+  });
+
+  afterAll(async () => {
+    if (moduleRef) {
+      await moduleRef.close();
+    }
+
+    if (!schemaName) return;
+    const cleanupDataSource = new DataSource({
+      type: 'postgres',
+      url: databaseUrl,
+    });
+    await cleanupDataSource.initialize();
+    try {
+      await cleanupDataSource.query(
+        `DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`,
+      );
+    } finally {
+      await cleanupDataSource.destroy();
+    }
+  });
+
+  async function createAwaitingPaymentOrder(amountMinor: number) {
+    return dataSource.getRepository(OrderEntity).save({
+      userId,
+      status: OrderStatus.AWAITING_PAYMENT,
+      totalMinor: amountMinor,
+      items: [],
+    });
+  }
+
+  it('charges once when the same payment eventId is submitted twice', async () => {
+    const order = await createAwaitingPaymentOrder(2500);
+    await payments.fundWallet(userId, randomUUID(), 5000);
+    const eventId = randomUUID();
+
+    const [first, retry] = await Promise.all([
+      payments.payOrder({ eventId, orderId: order.id, userId }),
+      payments.payOrder({ eventId, orderId: order.id, userId }),
+    ]);
+
+    const wallet = await dataSource
+      .getRepository(WalletEntity)
+      .findOneByOrFail({ userId });
+    const debitRows: Array<{ count: number }> = await dataSource.query(
+      "SELECT count(*)::integer AS count FROM wallet_transactions WHERE type = 'DEBIT'",
+    );
+    const storedPayments = await dataSource
+      .getRepository(PaymentEntity)
+      .findBy({ orderId: order.id });
+    const updatedOrder = await dataSource
+      .getRepository(OrderEntity)
+      .findOneByOrFail({ id: order.id });
+
+    expect(first.status).toBe('COMPLETED');
+    expect(retry.id).toBe(first.id);
+    expect(wallet.balanceMinor).toBe(2500);
+    expect(debitRows[0]?.count).toBe(1);
+    expect(storedPayments).toHaveLength(1);
+    expect(updatedOrder.status).toBe(OrderStatus.PAID);
+  });
+
+  it('marks insufficient balance as failed without debiting and releases through order event', async () => {
+    const order = await createAwaitingPaymentOrder(2500);
+    await payments.fundWallet(userId, randomUUID(), 1000);
+
+    const payment = await payments.payOrder({
+      eventId: randomUUID(),
+      orderId: order.id,
+      userId,
+    });
+
+    const wallet = await dataSource
+      .getRepository(WalletEntity)
+      .findOneByOrFail({ userId });
+    const transactionCount: Array<{ count: number }> = await dataSource.query(
+      'SELECT count(*)::integer AS count FROM wallet_transactions',
+    );
+    const updatedOrder = await dataSource
+      .getRepository(OrderEntity)
+      .findOneByOrFail({ id: order.id });
+
+    expect(payment.status).toBe('FAILED');
+    expect(wallet.balanceMinor).toBe(1000);
+    expect(transactionCount[0]?.count).toBe(1);
+    expect(updatedOrder.status).toBe(OrderStatus.FAILED);
+  });
+
+  it('refunds a completed payment once on order expiry', async () => {
+    const order = await createAwaitingPaymentOrder(2500);
+    await payments.fundWallet(userId, randomUUID(), 5000);
+    await payments.payOrder({
+      eventId: randomUUID(),
+      orderId: order.id,
+      userId,
+    });
+    await dataSource
+      .getRepository(OrderEntity)
+      .update({ id: order.id }, { status: OrderStatus.EXPIRED });
+    const expiry = {
+      eventId: randomUUID(),
+      occurredAt: new Date().toISOString(),
+      orderId: order.id,
+    };
+
+    await eventBus.emit(EVENT_NAMES.ORDER_EXPIRED, expiry);
+    await eventBus.emit(EVENT_NAMES.ORDER_EXPIRED, {
+      ...expiry,
+      eventId: randomUUID(),
+    });
+    await dataSource
+      .getRepository(OrderEntity)
+      .update({ id: order.id }, { status: OrderStatus.CANCELLED });
+    await eventBus.emit(EVENT_NAMES.ORDER_CANCELLED, {
+      ...expiry,
+      eventId: randomUUID(),
+    });
+
+    const wallet = await dataSource
+      .getRepository(WalletEntity)
+      .findOneByOrFail({ userId });
+    const refundRows: Array<{ count: number }> = await dataSource.query(
+      "SELECT count(*)::integer AS count FROM wallet_transactions WHERE type = 'REFUND'",
+    );
+    const payment = await dataSource
+      .getRepository(PaymentEntity)
+      .findOneByOrFail({ orderId: order.id });
+
+    expect(wallet.balanceMinor).toBe(5000);
+    expect(refundRows[0]?.count).toBe(1);
+    expect(payment.status).toBe('REFUNDED');
+  });
+});
