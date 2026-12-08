@@ -1,0 +1,39 @@
+import { Injectable } from '@nestjs/common';
+import { OnEvent } from '@nestjs/event-emitter';
+import { EVENT_NAMES } from '../../../shared/events/event-names.js';
+import type {
+  OrderPaymentDetailsRequestedPayload,
+  OrderPaymentDetailsResponse,
+  PaymentCompletedPayload,
+  PaymentFailedPayload,
+} from '../../../shared/events/event-payloads.js';
+import { OrdersService } from '../application/orders.service.js';
+
+@Injectable()
+export class OrdersPaymentListener {
+  constructor(private readonly orders: OrdersService) {}
+
+  @OnEvent(EVENT_NAMES.ORDER_PAYMENT_DETAILS_REQUESTED)
+  async getPaymentDetails(
+    event: OrderPaymentDetailsRequestedPayload,
+  ): Promise<OrderPaymentDetailsResponse> {
+    return {
+      requestId: event.requestId,
+      ...(await this.orders.getPaymentDetails(event.orderId)),
+    };
+  }
+
+  @OnEvent(EVENT_NAMES.PAYMENT_COMPLETED)
+  async handlePaymentCompleted(event: PaymentCompletedPayload): Promise<void> {
+    await this.orders.handlePaymentCompleted(event.orderId);
+  }
+
+  @OnEvent(EVENT_NAMES.PAYMENT_FAILED)
+  async handlePaymentFailed(event: PaymentFailedPayload): Promise<void> {
+    await this.orders.handlePaymentFailed(
+      event.orderId,
+      event.eventId,
+      event.occurredAt,
+    );
+  }
+}

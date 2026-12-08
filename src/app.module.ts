@@ -9,6 +9,7 @@ import { EventsModule } from './shared/events/events.module.js';
 import { IdempotencyModule } from './shared/idempotency/idempotency.module.js';
 import { CatalogInventoryModule } from './modules/catalog-inventory/catalog-inventory.module.js';
 import { OrdersModule } from './modules/orders/orders.module.js';
+import { PaymentsWalletModule } from './modules/payments-wallet/payments-wallet.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -32,6 +33,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     IdempotencyModule,
     CatalogInventoryModule,
     OrdersModule,
+    PaymentsWalletModule,
   ],
   controllers: [AppController],
   providers: [AppService],
