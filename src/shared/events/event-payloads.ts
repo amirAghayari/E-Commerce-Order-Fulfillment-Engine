@@ -70,6 +70,19 @@ export interface CatalogPricesResponse {
   missingProductIds: readonly string[];
 }
 
+export interface OrderPaymentDetailsRequestedPayload extends EventMetadata {
+  requestId: string;
+  orderId: string;
+}
+
+export interface OrderPaymentDetailsResponse {
+  requestId: string;
+  orderId: string;
+  userId: string;
+  amountMinor: number;
+  status: string;
+}
+
 export interface EventPayloads {
   [EVENT_NAMES.ORDER_PLACED]: OrderPlacedPayload;
   [EVENT_NAMES.ORDER_CANCELLED]: OrderCancelledPayload;
@@ -81,8 +94,10 @@ export interface EventPayloads {
   [EVENT_NAMES.PAYMENT_FAILED]: PaymentFailedPayload;
   [EVENT_NAMES.SHIPMENT_DISPATCHED]: ShipmentDispatchedPayload;
   [EVENT_NAMES.CATALOG_PRICES_REQUESTED]: CatalogPricesRequestedPayload;
+  [EVENT_NAMES.ORDER_PAYMENT_DETAILS_REQUESTED]: OrderPaymentDetailsRequestedPayload;
 }
 
 export interface EventResponses {
   [EVENT_NAMES.CATALOG_PRICES_REQUESTED]: CatalogPricesResponse;
+  [EVENT_NAMES.ORDER_PAYMENT_DETAILS_REQUESTED]: OrderPaymentDetailsResponse;
 }

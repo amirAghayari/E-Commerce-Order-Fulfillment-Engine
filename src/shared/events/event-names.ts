@@ -3,6 +3,7 @@ export const EVENT_NAMES = {
   ORDER_CANCELLED: 'order.cancelled',
   ORDER_EXPIRED: 'order.expired',
   CATALOG_PRICES_REQUESTED: 'catalog.prices.requested',
+  ORDER_PAYMENT_DETAILS_REQUESTED: 'order.payment-details.requested',
   INVENTORY_RESERVED: 'inventory.reserved',
   INVENTORY_INSUFFICIENT: 'inventory.insufficient',
   INVENTORY_RELEASED: 'inventory.released',
