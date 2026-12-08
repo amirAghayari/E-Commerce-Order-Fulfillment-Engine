@@ -85,6 +85,12 @@ Create an order with `POST /orders` and a `userId` plus `items` containing `prod
 
 Inventory listens for `order.placed`, reserves stock atomically, and synchronously emits `inventory.reserved` or `inventory.insufficient` to update the order to `AWAITING_PAYMENT` or `FAILED`. `order.cancelled` and `order.expired` release reservations and emit `inventory.released`.
 
+## Payments wallet
+
+The demo wallet uses integer minor currency units. Fund a test wallet with `POST /wallets/:userId/fund` and `{ "eventId": "<uuid>", "amountMinor": 5000 }`, then pay an order with `POST /payments` and `{ "eventId": "<uuid>", "orderId": "<uuid>", "userId": "user-123" }`. Payment amounts and ownership are loaded from Orders, never accepted from the payment request. A payment event ID can only debit once; retries replay the saved result and event. Expiring or cancelling a completed order refunds its wallet once.
+
+Both wallet demo endpoints return 404 unless `NODE_ENV` is `development` or `test`; do not expose them in production. This project has not implemented authentication yet, so the demo payment endpoints must not be used as production financial endpoints.
+
 ## Deployment
 
 When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
