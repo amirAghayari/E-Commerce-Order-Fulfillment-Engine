@@ -1,4 +1,9 @@
-import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { EVENT_NAMES } from '../../../shared/events/event-names.js';
 import { EventBusService } from '../../../shared/events/event-bus.service.js';
@@ -108,6 +113,37 @@ export class OrdersService {
 
   async handleInventoryInsufficient(orderId: string): Promise<void> {
     await this.orders.transition(orderId, OrderStatus.FAILED);
+  }
+
+  async getPaymentDetails(orderId: string) {
+    const order = await this.orders.findById(orderId);
+    if (!order) {
+      throw new NotFoundException(`Order ${orderId} was not found`);
+    }
+
+    return {
+      orderId: order.id,
+      userId: order.userId,
+      amountMinor: order.totalMinor,
+      status: order.status,
+    };
+  }
+
+  async handlePaymentCompleted(orderId: string): Promise<void> {
+    await this.orders.transition(orderId, OrderStatus.PAID);
+  }
+
+  async handlePaymentFailed(
+    orderId: string,
+    eventId: string,
+    occurredAt: string,
+  ): Promise<void> {
+    await this.orders.transition(orderId, OrderStatus.FAILED);
+    await this.eventBus.emit(EVENT_NAMES.ORDER_CANCELLED, {
+      eventId: `${eventId}:order.cancelled`,
+      occurredAt,
+      orderId,
+    });
   }
 
   private toResponse(order: OrderEntity): OrderResponse {
