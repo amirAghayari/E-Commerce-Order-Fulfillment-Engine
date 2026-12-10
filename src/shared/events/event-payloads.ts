@@ -25,6 +25,16 @@ export interface OrderExpiredPayload extends EventMetadata {
   orderId: string;
 }
 
+export interface OrderExpirationRequestedPayload extends EventMetadata {
+  requestId: string;
+  orderId: string;
+}
+
+export interface OrderExpirationResponse {
+  requestId: string;
+  expired: boolean;
+}
+
 export interface InventoryReservedPayload extends EventMetadata {
   orderId: string;
 }
@@ -87,6 +97,7 @@ export interface EventPayloads {
   [EVENT_NAMES.ORDER_PLACED]: OrderPlacedPayload;
   [EVENT_NAMES.ORDER_CANCELLED]: OrderCancelledPayload;
   [EVENT_NAMES.ORDER_EXPIRED]: OrderExpiredPayload;
+  [EVENT_NAMES.ORDER_EXPIRATION_REQUESTED]: OrderExpirationRequestedPayload;
   [EVENT_NAMES.INVENTORY_RESERVED]: InventoryReservedPayload;
   [EVENT_NAMES.INVENTORY_INSUFFICIENT]: InventoryInsufficientPayload;
   [EVENT_NAMES.INVENTORY_RELEASED]: InventoryReleasedPayload;
@@ -95,9 +106,11 @@ export interface EventPayloads {
   [EVENT_NAMES.SHIPMENT_DISPATCHED]: ShipmentDispatchedPayload;
   [EVENT_NAMES.CATALOG_PRICES_REQUESTED]: CatalogPricesRequestedPayload;
   [EVENT_NAMES.ORDER_PAYMENT_DETAILS_REQUESTED]: OrderPaymentDetailsRequestedPayload;
+  [EVENT_NAMES.ORDER_EXPIRATION_REQUESTED]: OrderExpirationRequestedPayload;
 }
 
 export interface EventResponses {
   [EVENT_NAMES.CATALOG_PRICES_REQUESTED]: CatalogPricesResponse;
   [EVENT_NAMES.ORDER_PAYMENT_DETAILS_REQUESTED]: OrderPaymentDetailsResponse;
+  [EVENT_NAMES.ORDER_EXPIRATION_REQUESTED]: OrderExpirationResponse;
 }
