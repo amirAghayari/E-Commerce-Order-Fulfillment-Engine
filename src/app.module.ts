@@ -1,15 +1,19 @@
 import { Module } from '@nestjs/common';
+import { BullModule } from '@nestjs/bullmq';
 import { ConfigModule } from '@nestjs/config';
+import type { Redis } from 'ioredis';
 import { createObserveModule } from '@nestjs/observe';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { RedisModule } from './shared/redis/redis.module.js';
+import { REDIS_CLIENT } from './shared/redis/redis.provider.js';
 import { DatabaseModule } from './shared/database/database.module.js';
 import { EventsModule } from './shared/events/events.module.js';
 import { IdempotencyModule } from './shared/idempotency/idempotency.module.js';
 import { CatalogInventoryModule } from './modules/catalog-inventory/catalog-inventory.module.js';
 import { OrdersModule } from './modules/orders/orders.module.js';
 import { PaymentsWalletModule } from './modules/payments-wallet/payments-wallet.module.js';
+import { ExpirationsModule } from './modules/expirations/expirations.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -29,11 +33,19 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     }),
     DatabaseModule,
     RedisModule,
+    BullModule.forRootAsync({
+      imports: [RedisModule],
+      inject: [REDIS_CLIENT],
+      useFactory: (redis: Redis) => ({
+        connection: redis,
+      }),
+    }),
     EventsModule,
     IdempotencyModule,
     CatalogInventoryModule,
     OrdersModule,
     PaymentsWalletModule,
+    ExpirationsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

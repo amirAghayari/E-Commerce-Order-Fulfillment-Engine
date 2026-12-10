@@ -85,6 +85,8 @@ Create an order with `POST /orders` and a `userId` plus `items` containing `prod
 
 Inventory listens for `order.placed`, reserves stock atomically, and synchronously emits `inventory.reserved` or `inventory.insufficient` to update the order to `AWAITING_PAYMENT` or `FAILED`. `order.cancelled` and `order.expired` release reservations and emit `inventory.released`.
 
+The Expirations module schedules a durable BullMQ job when inventory is reserved. Unpaid orders expire after 15 minutes by default; set `ORDER_EXPIRATION_MS` to override the delay in milliseconds. Successful payment and cancellation remove the pending job, and the worker atomically checks the Orders state before expiring an order.
+
 ## Payments wallet
 
 The demo wallet uses integer minor currency units. Fund a test wallet with `POST /wallets/:userId/fund` and `{ "eventId": "<uuid>", "amountMinor": 5000 }`, then pay an order with `POST /payments` and `{ "eventId": "<uuid>", "orderId": "<uuid>", "userId": "user-123" }`. Payment amounts and ownership are loaded from Orders, never accepted from the payment request. A payment event ID can only debit once; retries replay the saved result and event. Expiring or cancelling a completed order refunds its wallet once.
