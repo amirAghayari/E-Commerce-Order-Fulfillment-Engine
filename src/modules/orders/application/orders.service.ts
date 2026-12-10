@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Inject,
   Injectable,
   NotFoundException,
@@ -130,7 +131,19 @@ export class OrdersService {
   }
 
   async handlePaymentCompleted(orderId: string): Promise<void> {
-    await this.orders.transition(orderId, OrderStatus.PAID);
+    if (!(await this.orders.markPaid(orderId))) {
+      throw new ConflictException(
+        `Order ${orderId} cannot be marked paid in its current state`,
+      );
+    }
+  }
+
+  confirmPaymentForShipment(orderId: string): Promise<boolean> {
+    return this.orders.markPaid(orderId);
+  }
+
+  handleShipmentDispatched(orderId: string): Promise<void> {
+    return this.orders.markShipped(orderId);
   }
 
   async handlePaymentFailed(

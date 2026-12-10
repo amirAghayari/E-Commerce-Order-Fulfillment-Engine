@@ -110,4 +110,66 @@ export class OrdersRepository {
       return true;
     });
   }
+
+  async markPaid(orderId: string): Promise<boolean> {
+    return this.dataSource.transaction(async (manager) => {
+      const current = await manager.findOne(OrderEntity, {
+        where: { id: orderId },
+        lock: { mode: 'pessimistic_write' },
+      });
+
+      if (!current) {
+        throw new NotFoundException(`Order ${orderId} was not found`);
+      }
+      if (
+        current.status === OrderStatus.PAID ||
+        current.status === OrderStatus.SHIPPED
+      ) {
+        return true;
+      }
+      if (current.status !== OrderStatus.AWAITING_PAYMENT) return false;
+
+      const aggregate = new Order(current.status);
+      aggregate.transitionTo(OrderStatus.PAID);
+      const result = await manager.update(
+        OrderEntity,
+        { id: orderId, status: current.status, version: current.version },
+        { status: aggregate.status, version: current.version + 1 },
+      );
+      if (result.affected !== 1) {
+        throw new Error(
+          `Concurrent state change detected for order ${orderId}`,
+        );
+      }
+
+      return true;
+    });
+  }
+
+  async markShipped(orderId: string): Promise<void> {
+    return this.dataSource.transaction(async (manager) => {
+      const current = await manager.findOne(OrderEntity, {
+        where: { id: orderId },
+        lock: { mode: 'pessimistic_write' },
+      });
+
+      if (!current) {
+        throw new NotFoundException(`Order ${orderId} was not found`);
+      }
+      if (current.status === OrderStatus.SHIPPED) return;
+
+      const aggregate = new Order(current.status);
+      aggregate.transitionTo(OrderStatus.SHIPPED);
+      const result = await manager.update(
+        OrderEntity,
+        { id: orderId, status: current.status, version: current.version },
+        { status: aggregate.status, version: current.version + 1 },
+      );
+      if (result.affected !== 1) {
+        throw new Error(
+          `Concurrent state change detected for order ${orderId}`,
+        );
+      }
+    });
+  }
 }
