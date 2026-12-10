@@ -81,4 +81,33 @@ export class OrdersRepository {
       return true;
     });
   }
+
+  async expireIfAwaitingPayment(orderId: string): Promise<boolean> {
+    return this.dataSource.transaction(async (manager) => {
+      const current = await manager.findOne(OrderEntity, {
+        where: { id: orderId },
+        lock: { mode: 'pessimistic_write' },
+      });
+
+      if (!current) return false;
+      if (current.status === OrderStatus.EXPIRED) return true;
+      if (current.status !== OrderStatus.AWAITING_PAYMENT) return false;
+
+      const aggregate = new Order(current.status);
+      aggregate.transitionTo(OrderStatus.EXPIRED);
+      const result = await manager.update(
+        OrderEntity,
+        { id: orderId, status: current.status, version: current.version },
+        { status: aggregate.status, version: current.version + 1 },
+      );
+
+      if (result.affected !== 1) {
+        throw new Error(
+          `Concurrent state change detected for order ${orderId}`,
+        );
+      }
+
+      return true;
+    });
+  }
 }
