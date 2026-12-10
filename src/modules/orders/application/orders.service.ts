@@ -146,6 +146,10 @@ export class OrdersService {
     });
   }
 
+  expireIfAwaitingPayment(orderId: string): Promise<boolean> {
+    return this.orders.expireIfAwaitingPayment(orderId);
+  }
+
   private toResponse(order: OrderEntity): OrderResponse {
     return {
       id: order.id,

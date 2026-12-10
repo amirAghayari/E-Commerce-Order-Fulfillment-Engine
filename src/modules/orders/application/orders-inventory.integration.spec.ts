@@ -14,6 +14,7 @@ import { EVENT_NAMES } from '../../../shared/events/event-names.js';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { OrderEntity } from '../infrastructure/order.entity.js';
 import { OrderItemEntity } from '../infrastructure/order-item.entity.js';
+import { OrderExpirationProcessor } from '../../expirations/processors/order-expiration.processor.js';
 
 const databaseUrl = process.env.CATALOG_TEST_DATABASE_URL;
 const describeWithDatabase = databaseUrl ? describe : describe.skip;
@@ -172,6 +173,7 @@ describeWithDatabase(
         userId: 'user-1',
         items: [{ productId: productWithStock, quantity: 2 }],
       });
+
       const emitter = moduleRef.get(EventEmitter2);
       const released = vi.fn();
       emitter.on(EVENT_NAMES.INVENTORY_RELEASED, released);
@@ -198,6 +200,51 @@ describeWithDatabase(
       } finally {
         emitter.removeListener(EVENT_NAMES.INVENTORY_RELEASED, released);
       }
+    });
+
+    it('expires unpaid orders and releases stock, but leaves paid orders alone', async () => {
+      const eventBus = moduleRef.get(EventBusService);
+      const processor = new OrderExpirationProcessor(eventBus);
+      const unpaidOrder = await orders.createOrder({
+        userId: 'user-unpaid',
+        items: [{ productId: productWithStock, quantity: 2 }],
+      });
+
+      await processor.expireOrder(unpaidOrder.id);
+
+      const expiredOrder = await dataSource
+        .getRepository(OrderEntity)
+        .findOneByOrFail({ id: unpaidOrder.id });
+      let product = await dataSource
+        .getRepository(Product)
+        .findOneByOrFail({ id: productWithStock });
+      expect(expiredOrder.status).toBe(OrderStatus.EXPIRED);
+      expect(product.availableStock).toBe(5);
+      expect(product.reservedStock).toBe(0);
+
+      const paidOrder = await orders.createOrder({
+        userId: 'user-paid',
+        items: [{ productId: productWithStock, quantity: 1 }],
+      });
+      await eventBus.emit(EVENT_NAMES.PAYMENT_COMPLETED, {
+        eventId: randomUUID(),
+        occurredAt: new Date().toISOString(),
+        orderId: paidOrder.id,
+        userId: 'user-paid',
+        amountMinor: paidOrder.totalMinor,
+      });
+
+      await processor.expireOrder(paidOrder.id);
+
+      const unchangedPaidOrder = await dataSource
+        .getRepository(OrderEntity)
+        .findOneByOrFail({ id: paidOrder.id });
+      product = await dataSource
+        .getRepository(Product)
+        .findOneByOrFail({ id: productWithStock });
+      expect(unchangedPaidOrder.status).toBe(OrderStatus.PAID);
+      expect(product.availableStock).toBe(4);
+      expect(product.reservedStock).toBe(1);
     });
   },
 );
