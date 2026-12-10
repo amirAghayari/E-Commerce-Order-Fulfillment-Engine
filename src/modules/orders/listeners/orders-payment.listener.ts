@@ -4,10 +4,13 @@ import { EVENT_NAMES } from '../../../shared/events/event-names.js';
 import type {
   OrderPaymentDetailsRequestedPayload,
   OrderPaymentDetailsResponse,
+  OrderPaymentConfirmedPayload,
+  OrderPaymentConfirmedResponse,
   OrderExpirationRequestedPayload,
   OrderExpirationResponse,
   PaymentCompletedPayload,
   PaymentFailedPayload,
+  ShipmentDispatchedPayload,
 } from '../../../shared/events/event-payloads.js';
 import { OrdersService } from '../application/orders.service.js';
 
@@ -38,6 +41,23 @@ export class OrdersPaymentListener {
   @OnEvent(EVENT_NAMES.PAYMENT_COMPLETED)
   async handlePaymentCompleted(event: PaymentCompletedPayload): Promise<void> {
     await this.orders.handlePaymentCompleted(event.orderId);
+  }
+
+  @OnEvent(EVENT_NAMES.ORDER_PAYMENT_CONFIRMED)
+  async confirmPaymentForShipment(
+    event: OrderPaymentConfirmedPayload,
+  ): Promise<OrderPaymentConfirmedResponse> {
+    return {
+      requestId: event.requestId,
+      eligible: await this.orders.confirmPaymentForShipment(event.orderId),
+    };
+  }
+
+  @OnEvent(EVENT_NAMES.SHIPMENT_DISPATCHED)
+  async handleShipmentDispatched(
+    event: ShipmentDispatchedPayload,
+  ): Promise<void> {
+    await this.orders.handleShipmentDispatched(event.orderId);
   }
 
   @OnEvent(EVENT_NAMES.PAYMENT_FAILED)
