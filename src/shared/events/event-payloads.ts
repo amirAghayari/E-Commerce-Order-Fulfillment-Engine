@@ -54,6 +54,16 @@ export interface PaymentCompletedPayload extends EventMetadata {
   amountMinor: number;
 }
 
+export interface OrderPaymentConfirmedPayload extends EventMetadata {
+  requestId: string;
+  orderId: string;
+}
+
+export interface OrderPaymentConfirmedResponse {
+  requestId: string;
+  eligible: boolean;
+}
+
 export interface PaymentFailedPayload extends EventMetadata {
   orderId: string;
   userId: string;
@@ -106,11 +116,13 @@ export interface EventPayloads {
   [EVENT_NAMES.SHIPMENT_DISPATCHED]: ShipmentDispatchedPayload;
   [EVENT_NAMES.CATALOG_PRICES_REQUESTED]: CatalogPricesRequestedPayload;
   [EVENT_NAMES.ORDER_PAYMENT_DETAILS_REQUESTED]: OrderPaymentDetailsRequestedPayload;
+  [EVENT_NAMES.ORDER_PAYMENT_CONFIRMED]: OrderPaymentConfirmedPayload;
   [EVENT_NAMES.ORDER_EXPIRATION_REQUESTED]: OrderExpirationRequestedPayload;
 }
 
 export interface EventResponses {
   [EVENT_NAMES.CATALOG_PRICES_REQUESTED]: CatalogPricesResponse;
   [EVENT_NAMES.ORDER_PAYMENT_DETAILS_REQUESTED]: OrderPaymentDetailsResponse;
+  [EVENT_NAMES.ORDER_PAYMENT_CONFIRMED]: OrderPaymentConfirmedResponse;
   [EVENT_NAMES.ORDER_EXPIRATION_REQUESTED]: OrderExpirationResponse;
 }

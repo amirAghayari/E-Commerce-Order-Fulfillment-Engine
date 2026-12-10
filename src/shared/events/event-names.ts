@@ -5,6 +5,7 @@ export const EVENT_NAMES = {
   ORDER_EXPIRATION_REQUESTED: 'order.expiration.requested',
   CATALOG_PRICES_REQUESTED: 'catalog.prices.requested',
   ORDER_PAYMENT_DETAILS_REQUESTED: 'order.payment-details.requested',
+  ORDER_PAYMENT_CONFIRMED: 'order.payment.confirmed',
   INVENTORY_RESERVED: 'inventory.reserved',
   INVENTORY_INSUFFICIENT: 'inventory.insufficient',
   INVENTORY_RELEASED: 'inventory.released',
