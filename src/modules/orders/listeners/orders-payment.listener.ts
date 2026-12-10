@@ -4,6 +4,8 @@ import { EVENT_NAMES } from '../../../shared/events/event-names.js';
 import type {
   OrderPaymentDetailsRequestedPayload,
   OrderPaymentDetailsResponse,
+  OrderExpirationRequestedPayload,
+  OrderExpirationResponse,
   PaymentCompletedPayload,
   PaymentFailedPayload,
 } from '../../../shared/events/event-payloads.js';
@@ -20,6 +22,16 @@ export class OrdersPaymentListener {
     return {
       requestId: event.requestId,
       ...(await this.orders.getPaymentDetails(event.orderId)),
+    };
+  }
+
+  @OnEvent(EVENT_NAMES.ORDER_EXPIRATION_REQUESTED)
+  async expireOrderIfAwaitingPayment(
+    event: OrderExpirationRequestedPayload,
+  ): Promise<OrderExpirationResponse> {
+    return {
+      requestId: event.requestId,
+      expired: await this.orders.expireIfAwaitingPayment(event.orderId),
     };
   }
 
