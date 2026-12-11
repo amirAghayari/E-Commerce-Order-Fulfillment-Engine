@@ -1,6 +1,5 @@
 import {
   BadRequestException,
-  ConflictException,
   Inject,
   Injectable,
   NotFoundException,
@@ -81,16 +80,22 @@ export class OrdersService {
       throw new BadRequestException('Order total exceeds the supported amount');
     }
 
-    const order = await this.orders.create({
-      userId: input.userId,
-      status: OrderStatus.PENDING,
-      totalMinor,
-      items,
-    });
-
-    await this.eventBus.emit(EVENT_NAMES.ORDER_PLACED, {
+    const placedEvent = {
       eventId: randomUUID(),
       occurredAt: new Date().toISOString(),
+    };
+    const order = await this.orders.create(
+      {
+        userId: input.userId,
+        status: OrderStatus.PENDING,
+        totalMinor,
+        items,
+      },
+      placedEvent,
+    );
+
+    await this.eventBus.emit(EVENT_NAMES.ORDER_PLACED, {
+      ...placedEvent,
       orderId: order.id,
       userId: order.userId,
       items: order.items.map(({ productId, quantity }) => ({
@@ -131,11 +136,11 @@ export class OrdersService {
   }
 
   async handlePaymentCompleted(orderId: string): Promise<void> {
-    if (!(await this.orders.markPaid(orderId))) {
-      throw new ConflictException(
-        `Order ${orderId} cannot be marked paid in its current state`,
-      );
-    }
+    await this.orders.markPaid(orderId);
+  }
+
+  claimPayment(orderId: string): Promise<boolean> {
+    return this.orders.claimPayment(orderId);
   }
 
   confirmPaymentForShipment(orderId: string): Promise<boolean> {
@@ -151,7 +156,7 @@ export class OrdersService {
     eventId: string,
     occurredAt: string,
   ): Promise<void> {
-    await this.orders.transition(orderId, OrderStatus.FAILED);
+    if (!(await this.orders.failPayment(orderId, eventId, occurredAt))) return;
     await this.eventBus.emit(EVENT_NAMES.ORDER_CANCELLED, {
       eventId: `${eventId}:order.cancelled`,
       occurredAt,
@@ -159,8 +164,12 @@ export class OrdersService {
     });
   }
 
-  expireIfAwaitingPayment(orderId: string): Promise<boolean> {
+  expireIfAwaitingPayment(orderId: string) {
     return this.orders.expireIfAwaitingPayment(orderId);
+  }
+
+  recoverStalePayment(orderId: string) {
+    return this.orders.recoverStalePayment(orderId);
   }
 
   private toResponse(order: OrderEntity): OrderResponse {

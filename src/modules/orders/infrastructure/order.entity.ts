@@ -31,6 +31,16 @@ export class OrderEntity {
   @Column({ name: 'total_minor', type: 'integer' })
   totalMinor!: number;
 
+  @Column({
+    name: 'payment_processing_until',
+    type: 'timestamptz',
+    nullable: true,
+  })
+  paymentProcessingUntil!: Date | null;
+
+  @Column({ name: 'expired_at', type: 'timestamptz', nullable: true })
+  expiredAt!: Date | null;
+
   @OneToMany(() => OrderItemEntity, (item) => item.order, { cascade: true })
   items!: Relation<OrderItemEntity[]>;
 

@@ -15,6 +15,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { OrderEntity } from '../infrastructure/order.entity.js';
 import { OrderItemEntity } from '../infrastructure/order-item.entity.js';
 import { OrderExpirationProcessor } from '../../expirations/processors/order-expiration.processor.js';
+import { HardenOrderProcessing1765020000000 } from '../../../shared/database/migrations/1765020000000-HardenOrderProcessing.js';
 
 const databaseUrl = process.env.CATALOG_TEST_DATABASE_URL;
 const describeWithDatabase = databaseUrl ? describe : describe.skip;
@@ -51,6 +52,7 @@ describeWithDatabase(
         migrations: [
           CreateCatalogInventory1764970000000,
           CreateOrders1764980000000,
+          HardenOrderProcessing1765020000000,
         ],
         extra: { options: `-c search_path=${schemaName}` },
         synchronize: false,

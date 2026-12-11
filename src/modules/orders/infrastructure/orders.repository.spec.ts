@@ -5,6 +5,7 @@ import { CreateOrders1764980000000 } from '../../../shared/database/migrations/1
 import { OrdersRepository } from './orders.repository.js';
 import { OrderEntity } from './order.entity.js';
 import { OrderItemEntity } from './order-item.entity.js';
+import { HardenOrderProcessing1765020000000 } from '../../../shared/database/migrations/1765020000000-HardenOrderProcessing.js';
 
 const databaseUrl = process.env.CATALOG_TEST_DATABASE_URL;
 const describeWithDatabase = databaseUrl ? describe : describe.skip;
@@ -32,7 +33,10 @@ describeWithDatabase('OrdersRepository (PostgreSQL)', () => {
       type: 'postgres',
       url: databaseUrl,
       entities: [OrderEntity, OrderItemEntity],
-      migrations: [CreateOrders1764980000000],
+      migrations: [
+        CreateOrders1764980000000,
+        HardenOrderProcessing1765020000000,
+      ],
       extra: { options: `-c search_path=${schemaName}` },
       synchronize: false,
       migrationsRun: false,
@@ -75,6 +79,9 @@ describeWithDatabase('OrdersRepository (PostgreSQL)', () => {
           lineTotalMinor: 2500,
         },
       ],
+    }, {
+      eventId: randomUUID(),
+      occurredAt: new Date().toISOString(),
     });
 
     const storedItems: Array<{

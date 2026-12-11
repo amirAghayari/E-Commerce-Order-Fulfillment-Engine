@@ -11,14 +11,14 @@ import { OrdersService } from '../application/orders.service.js';
 export class OrdersInventoryListener {
   constructor(private readonly orders: OrdersService) {}
 
-  @OnEvent(EVENT_NAMES.INVENTORY_RESERVED)
+  @OnEvent(EVENT_NAMES.INVENTORY_RESERVED, { suppressErrors: false })
   async handleInventoryReserved(
     event: InventoryReservedPayload,
   ): Promise<void> {
     await this.orders.handleInventoryReserved(event.orderId);
   }
 
-  @OnEvent(EVENT_NAMES.INVENTORY_INSUFFICIENT)
+  @OnEvent(EVENT_NAMES.INVENTORY_INSUFFICIENT, { suppressErrors: false })
   async handleInventoryInsufficient(
     event: InventoryInsufficientPayload,
   ): Promise<void> {

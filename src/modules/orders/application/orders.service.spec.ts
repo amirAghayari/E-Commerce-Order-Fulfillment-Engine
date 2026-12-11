@@ -73,6 +73,10 @@ describe('OrdersService', () => {
             },
           ],
         }),
+        expect.objectContaining({
+          eventId: expect.any(String),
+          occurredAt: expect.any(String),
+        }),
       );
       expect(pricing.getUnitPrices).toHaveBeenCalledWith([
         '8e3f151d-5484-4eb9-b5a3-4f82bb50dc01',

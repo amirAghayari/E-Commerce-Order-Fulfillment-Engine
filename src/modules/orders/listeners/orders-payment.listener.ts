@@ -6,6 +6,10 @@ import type {
   OrderPaymentDetailsResponse,
   OrderPaymentConfirmedPayload,
   OrderPaymentConfirmedResponse,
+  OrderPaymentClaimRequestedPayload,
+  OrderPaymentClaimResponse,
+  OrderPaymentRecoveryRequestedPayload,
+  OrderPaymentRecoveryResponse,
   OrderExpirationRequestedPayload,
   OrderExpirationResponse,
   PaymentCompletedPayload,
@@ -34,11 +38,35 @@ export class OrdersPaymentListener {
   ): Promise<OrderExpirationResponse> {
     return {
       requestId: event.requestId,
-      expired: await this.orders.expireIfAwaitingPayment(event.orderId),
+      expiredEvent: await this.orders.expireIfAwaitingPayment(event.orderId),
     };
   }
 
-  @OnEvent(EVENT_NAMES.PAYMENT_COMPLETED)
+  @OnEvent(EVENT_NAMES.ORDER_PAYMENT_CLAIM_REQUESTED, {
+    suppressErrors: false,
+  })
+  async claimPayment(
+    event: OrderPaymentClaimRequestedPayload,
+  ): Promise<OrderPaymentClaimResponse> {
+    return {
+      requestId: event.requestId,
+      claimed: await this.orders.claimPayment(event.orderId),
+    };
+  }
+
+  @OnEvent(EVENT_NAMES.ORDER_PAYMENT_RECOVERY_REQUESTED, {
+    suppressErrors: false,
+  })
+  async recoverStalePayment(
+    event: OrderPaymentRecoveryRequestedPayload,
+  ): Promise<OrderPaymentRecoveryResponse> {
+    return {
+      requestId: event.requestId,
+      expiredEvent: await this.orders.recoverStalePayment(event.orderId),
+    };
+  }
+
+  @OnEvent(EVENT_NAMES.PAYMENT_COMPLETED, { suppressErrors: false })
   async handlePaymentCompleted(event: PaymentCompletedPayload): Promise<void> {
     await this.orders.handlePaymentCompleted(event.orderId);
   }
@@ -53,14 +81,14 @@ export class OrdersPaymentListener {
     };
   }
 
-  @OnEvent(EVENT_NAMES.SHIPMENT_DISPATCHED)
+  @OnEvent(EVENT_NAMES.SHIPMENT_DISPATCHED, { suppressErrors: false })
   async handleShipmentDispatched(
     event: ShipmentDispatchedPayload,
   ): Promise<void> {
     await this.orders.handleShipmentDispatched(event.orderId);
   }
 
-  @OnEvent(EVENT_NAMES.PAYMENT_FAILED)
+  @OnEvent(EVENT_NAMES.PAYMENT_FAILED, { suppressErrors: false })
   async handlePaymentFailed(event: PaymentFailedPayload): Promise<void> {
     await this.orders.handlePaymentFailed(
       event.orderId,

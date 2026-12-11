@@ -2,6 +2,14 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { Order, OrderStatus } from '../domain/order.js';
 import { OrderEntity } from './order.entity.js';
+import { appendOutboxEvent } from '../../../shared/events/outbox-event.store.js';
+import { EVENT_NAMES } from '../../../shared/events/event-names.js';
+import type {
+  EventMetadata,
+  OrderExpiredPayload,
+  OrderPlacedPayload,
+} from '../../../shared/events/event-payloads.js';
+import { PAYMENT_PROCESSING_TIMEOUT_MS } from '../../../shared/events/payment-processing.js';
 
 interface ICreateOrderRecord {
   userId: string;
@@ -19,7 +27,10 @@ interface ICreateOrderRecord {
 export class OrdersRepository {
   constructor(private readonly dataSource: DataSource) {}
 
-  create(input: ICreateOrderRecord): Promise<OrderEntity> {
+  create(
+    input: ICreateOrderRecord,
+    metadata: EventMetadata,
+  ): Promise<OrderEntity> {
     return this.dataSource.transaction(async (manager) => {
       const order = manager.create(OrderEntity, {
         userId: input.userId,
@@ -33,7 +44,19 @@ export class OrdersRepository {
         })),
       });
 
-      return manager.save(OrderEntity, order);
+      const saved = await manager.save(OrderEntity, order);
+      const payload: OrderPlacedPayload = {
+        ...metadata,
+        orderId: saved.id,
+        userId: saved.userId,
+        items: saved.items.map(({ productId, quantity }) => ({
+          productId,
+          quantity,
+        })),
+        amountMinor: saved.totalMinor,
+      };
+      await appendOutboxEvent(manager, EVENT_NAMES.ORDER_PLACED, payload);
+      return saved;
     });
   }
 
@@ -68,7 +91,11 @@ export class OrdersRepository {
       const result = await manager.update(
         OrderEntity,
         { id: orderId, status: current.status, version: current.version },
-        { status: aggregate.status, version: current.version + 1 },
+        {
+          status: aggregate.status,
+          version: current.version + 1,
+          paymentProcessingUntil: null,
+        },
       );
 
       // Check if the update was successful
@@ -82,23 +109,33 @@ export class OrdersRepository {
     });
   }
 
-  async expireIfAwaitingPayment(orderId: string): Promise<boolean> {
+  async expireIfAwaitingPayment(
+    orderId: string,
+  ): Promise<OrderExpiredPayload | null> {
     return this.dataSource.transaction(async (manager) => {
       const current = await manager.findOne(OrderEntity, {
         where: { id: orderId },
         lock: { mode: 'pessimistic_write' },
       });
 
-      if (!current) return false;
-      if (current.status === OrderStatus.EXPIRED) return true;
-      if (current.status !== OrderStatus.AWAITING_PAYMENT) return false;
+      if (!current) return null;
+      if (current.status === OrderStatus.EXPIRED) {
+        return this.expiredEvent(manager, current);
+      }
+      if (current.status !== OrderStatus.AWAITING_PAYMENT) return null;
 
       const aggregate = new Order(current.status);
       aggregate.transitionTo(OrderStatus.EXPIRED);
+      const expiredAt = new Date();
       const result = await manager.update(
         OrderEntity,
         { id: orderId, status: current.status, version: current.version },
-        { status: aggregate.status, version: current.version + 1 },
+        {
+          status: aggregate.status,
+          version: current.version + 1,
+          paymentProcessingUntil: null,
+          expiredAt,
+        },
       );
 
       if (result.affected !== 1) {
@@ -107,7 +144,153 @@ export class OrdersRepository {
         );
       }
 
+      const expiredOrder = Object.assign(new OrderEntity(), current, {
+        status: OrderStatus.EXPIRED,
+        expiredAt,
+      });
+      return this.expiredEvent(manager, expiredOrder);
+    });
+  }
+
+  async claimPayment(orderId: string): Promise<boolean> {
+    return this.dataSource.transaction(async (manager) => {
+      const current = await manager.findOne(OrderEntity, {
+        where: { id: orderId },
+        lock: { mode: 'pessimistic_write' },
+      });
+
+      if (!current)
+        throw new NotFoundException(`Order ${orderId} was not found`);
+      if (current.status === OrderStatus.PAYMENT_PROCESSING) {
+        return (
+          current.paymentProcessingUntil !== null &&
+          current.paymentProcessingUntil.getTime() > Date.now()
+        );
+      }
+      if (current.status !== OrderStatus.AWAITING_PAYMENT) return false;
+
+      const aggregate = new Order(current.status);
+      aggregate.transitionTo(OrderStatus.PAYMENT_PROCESSING);
+      const processingUntil = new Date(
+        Date.now() + PAYMENT_PROCESSING_TIMEOUT_MS,
+      );
+      const result = await manager.update(
+        OrderEntity,
+        { id: orderId, status: current.status, version: current.version },
+        {
+          status: aggregate.status,
+          version: current.version + 1,
+          paymentProcessingUntil: processingUntil,
+        },
+      );
+      if (result.affected !== 1) {
+        throw new Error(
+          `Concurrent state change detected for order ${orderId}`,
+        );
+      }
+
+      await appendOutboxEvent(manager, EVENT_NAMES.ORDER_PAYMENT_CLAIMED, {
+        eventId: `payment-claimed:${orderId}:${current.version + 1}`,
+        occurredAt: new Date().toISOString(),
+        orderId,
+        processingUntil: processingUntil.toISOString(),
+      });
       return true;
+    });
+  }
+
+  async failPayment(
+    orderId: string,
+    eventId: string,
+    occurredAt: string,
+  ): Promise<boolean> {
+    return this.dataSource.transaction(async (manager) => {
+      const current = await manager.findOne(OrderEntity, {
+        where: { id: orderId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!current) {
+        throw new NotFoundException(`Order ${orderId} was not found`);
+      }
+      if (
+        current.status === OrderStatus.PAYMENT_PROCESSING ||
+        current.status === OrderStatus.AWAITING_PAYMENT
+      ) {
+        const aggregate = new Order(current.status);
+        aggregate.transitionTo(OrderStatus.FAILED);
+        const result = await manager.update(
+          OrderEntity,
+          { id: orderId, status: current.status, version: current.version },
+          {
+            status: aggregate.status,
+            version: current.version + 1,
+            paymentProcessingUntil: null,
+          },
+        );
+        if (result.affected !== 1) {
+          throw new Error(
+            `Concurrent state change detected for order ${orderId}`,
+          );
+        }
+      } else if (current.status !== OrderStatus.FAILED) {
+        return false;
+      }
+
+      await appendOutboxEvent(manager, EVENT_NAMES.ORDER_CANCELLED, {
+        eventId: `${eventId}:order.cancelled`,
+        occurredAt,
+        orderId,
+      });
+      return true;
+    });
+  }
+
+  async recoverStalePayment(
+    orderId: string,
+  ): Promise<OrderExpiredPayload | null> {
+    return this.dataSource.transaction(async (manager) => {
+      const current = await manager.findOne(OrderEntity, {
+        where: { id: orderId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!current) return null;
+      if (current.status === OrderStatus.EXPIRED) {
+        return this.expiredEvent(manager, current);
+      }
+      if (
+        current.status !== OrderStatus.PAYMENT_PROCESSING ||
+        !current.paymentProcessingUntil ||
+        current.paymentProcessingUntil.getTime() > Date.now()
+      ) {
+        return null;
+      }
+
+      const aggregate = new Order(current.status);
+      aggregate.transitionTo(OrderStatus.EXPIRED);
+      const expiredAt = new Date();
+      const result = await manager.update(
+        OrderEntity,
+        { id: orderId, status: current.status, version: current.version },
+        {
+          status: aggregate.status,
+          version: current.version + 1,
+          paymentProcessingUntil: null,
+          expiredAt,
+        },
+      );
+      if (result.affected !== 1) {
+        throw new Error(
+          `Concurrent state change detected for order ${orderId}`,
+        );
+      }
+
+      return this.expiredEvent(
+        manager,
+        Object.assign(new OrderEntity(), current, {
+          status: OrderStatus.EXPIRED,
+          expiredAt,
+        }),
+      );
     });
   }
 
@@ -127,14 +310,23 @@ export class OrdersRepository {
       ) {
         return true;
       }
-      if (current.status !== OrderStatus.AWAITING_PAYMENT) return false;
+      if (
+        current.status !== OrderStatus.AWAITING_PAYMENT &&
+        current.status !== OrderStatus.PAYMENT_PROCESSING
+      ) {
+        return false;
+      }
 
       const aggregate = new Order(current.status);
       aggregate.transitionTo(OrderStatus.PAID);
       const result = await manager.update(
         OrderEntity,
         { id: orderId, status: current.status, version: current.version },
-        { status: aggregate.status, version: current.version + 1 },
+        {
+          status: aggregate.status,
+          version: current.version + 1,
+          paymentProcessingUntil: null,
+        },
       );
       if (result.affected !== 1) {
         throw new Error(
@@ -171,5 +363,19 @@ export class OrdersRepository {
         );
       }
     });
+  }
+
+  private async expiredEvent(
+    manager: import('typeorm').EntityManager,
+    order: OrderEntity,
+  ): Promise<OrderExpiredPayload | null> {
+    if (!order.expiredAt) return null;
+    const payload: OrderExpiredPayload = {
+      eventId: `order-expired:${order.id}`,
+      occurredAt: order.expiredAt.toISOString(),
+      orderId: order.id,
+    };
+    await appendOutboxEvent(manager, EVENT_NAMES.ORDER_EXPIRED, payload);
+    return payload;
   }
 }

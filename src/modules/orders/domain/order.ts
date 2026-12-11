@@ -1,6 +1,7 @@
 export enum OrderStatus {
   PENDING = 'PENDING',
   AWAITING_PAYMENT = 'AWAITING_PAYMENT',
+  PAYMENT_PROCESSING = 'PAYMENT_PROCESSING',
   FAILED = 'FAILED',
   EXPIRED = 'EXPIRED',
   PAID = 'PAID',
@@ -17,6 +18,13 @@ export const ALLOWED_ORDER_TRANSITIONS: Readonly<
     OrderStatus.CANCELLED,
   ],
   [OrderStatus.AWAITING_PAYMENT]: [
+    OrderStatus.PAYMENT_PROCESSING,
+    OrderStatus.FAILED,
+    OrderStatus.EXPIRED,
+    OrderStatus.PAID,
+    OrderStatus.CANCELLED,
+  ],
+  [OrderStatus.PAYMENT_PROCESSING]: [
     OrderStatus.FAILED,
     OrderStatus.EXPIRED,
     OrderStatus.PAID,
