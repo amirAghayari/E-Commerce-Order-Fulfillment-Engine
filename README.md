@@ -50,30 +50,30 @@ Interactive API documentation (Swagger / OpenAPI) is served at **<http://localho
 
 ## Highlights
 
-|     | Feature                       | Description                                                                                                                       |
-| --- | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| 🛒  | **Server-side pricing**       | Prices are fetched from Catalog through a typed event contract and stored as item snapshots. Client-supplied prices are rejected. |
-| 📦  | **Atomic inventory**          | Stock is reserved atomically; the result updates the order to `AWAITING_PAYMENT` or `FAILED`.                                     |
-| ⏳  | **Durable expiration**        | A BullMQ job expires unpaid orders after 15 minutes by default (configurable).                                                    |
-| 💳  | **Idempotent payments**       | A payment event ID can only debit once; retries replay the saved result.                                                          |
-| 📮  | **Transactional outbox**      | Domain events are written in the same transaction as state changes, then delivered with exponential backoff.                      |
-| 🚚  | **One shipment per order**    | Shipping verifies payment and emits `shipment.dispatched` with a tracking code.                                                   |
-| 🎁  | **Loyalty & notifications**   | One loyalty point per paid order, plus simulated notifications, as best-effort side effects.                                      |
-| 🩺  | **Health checks & JSON logs** | `GET /health` checks PostgreSQL and Redis; logs are structured for easy correlation.                                              |
+| | Feature | Description |
+|---|---|---|
+| 🛒 | **Server-side pricing** | Prices are fetched from Catalog through a typed event contract and stored as item snapshots. Client-supplied prices are rejected. |
+| 📦 | **Atomic inventory** | Stock is reserved atomically; the result updates the order to `AWAITING_PAYMENT` or `FAILED`. |
+| ⏳ | **Durable expiration** | A BullMQ job expires unpaid orders after 15 minutes by default (configurable). |
+| 💳 | **Idempotent payments** | A payment event ID can only debit once; retries replay the saved result. |
+| 📮 | **Transactional outbox** | Domain events are written in the same transaction as state changes, then delivered with exponential backoff. |
+| 🚚 | **One shipment per order** | Shipping verifies payment and emits `shipment.dispatched` with a tracking code. |
+| 🎁 | **Loyalty & notifications** | One loyalty point per paid order, plus simulated notifications, as best-effort side effects. |
+| 🩺 | **Health checks & JSON logs** | `GET /health` checks PostgreSQL and Redis; logs are structured for easy correlation. |
 
 ## Architecture
 
 The system is split into focused modules that communicate through typed domain events.
 
-| Module          | Responsibility                                                                                      |
-| --------------- | --------------------------------------------------------------------------------------------------- |
-| **Catalog**     | Source of truth for products and authoritative prices.                                              |
-| **Orders**      | Creates and persists orders, snapshots prices, calculates totals, and owns order state transitions. |
-| **Inventory**   | Reserves and releases stock in response to order events.                                            |
-| **Expirations** | Schedules and runs BullMQ jobs that expire unpaid orders.                                           |
-| **Payments**    | Demo wallet: funding, idempotent payments and refunds.                                              |
-| **Shipping**    | Creates a single shipment per paid order and emits the tracking code.                               |
-| **Engagement**  | Records loyalty points and simulated notifications.                                                 |
+| Module | Responsibility |
+|---|---|
+| **Catalog** | Source of truth for products and authoritative prices. |
+| **Orders** | Creates and persists orders, snapshots prices, calculates totals, and owns order state transitions. |
+| **Inventory** | Reserves and releases stock in response to order events. |
+| **Expirations** | Schedules and runs BullMQ jobs that expire unpaid orders. |
+| **Payments** | Demo wallet: funding, idempotent payments and refunds. |
+| **Shipping** | Creates a single shipment per paid order and emits the tracking code. |
+| **Engagement** | Records loyalty points and simulated notifications. |
 
 ### Order lifecycle
 
@@ -164,23 +164,23 @@ npm run start:prod
 
 Copy `.env.example` to `.env` and adjust the values. The example connection URLs use the host ports published by `docker-compose.yml`; if you change the database or Redis credentials, update the matching URL **and** the Compose variables in `.env`.
 
-| Variable                                 | Description                                                             | Default    |
-| ---------------------------------------- | ----------------------------------------------------------------------- | ---------- |
-| `ORDER_EXPIRATION_MS`                    | Delay before an unpaid order expires, in milliseconds.                  | 15 minutes |
-| `NODE_ENV`                               | Wallet demo endpoints respond only when set to `development` or `test`. | n/a        |
-| `CATALOG_TEST_DATABASE_URL`              | Disposable PostgreSQL database used by the integration tests.           | n/a        |
-| `OBSERVE_APP_KEY` / `OBSERVE_APP_SECRET` | Credentials for [NestJS Observe](#-observability) in production.        | n/a        |
+| Variable | Description | Default |
+|---|---|---|
+| `ORDER_EXPIRATION_MS` | Delay before an unpaid order expires, in milliseconds. | 15 minutes |
+| `NODE_ENV` | Wallet demo endpoints respond only when set to `development` or `test`. | n/a |
+| `CATALOG_TEST_DATABASE_URL` | Disposable PostgreSQL database used by the integration tests. | n/a |
+| `OBSERVE_APP_KEY` / `OBSERVE_APP_SECRET` | Credentials for [NestJS Observe](#-observability) in production. | n/a |
 
 ## API Reference
 
 Full, interactive documentation lives in Swagger at `/api/docs`. The main endpoints are:
 
-| Method | Endpoint                | Description                                                         |
-| ------ | ----------------------- | ------------------------------------------------------------------- |
-| `POST` | `/orders`               | Create an order.                                                    |
-| `POST` | `/payments`             | Pay an order. 🧪 _Demo, development/test only_                      |
-| `POST` | `/wallets/:userId/fund` | Fund a test wallet. 🧪 _Demo, development/test only_                |
-| `GET`  | `/health`               | Check PostgreSQL and Redis. Returns `503` if either is unavailable. |
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/orders` | Create an order. |
+| `POST` | `/payments` | Pay an order. 🧪 *Demo, development/test only* |
+| `POST` | `/wallets/:userId/fund` | Fund a test wallet. 🧪 *Demo, development/test only* |
+| `GET` | `/health` | Check PostgreSQL and Redis. Returns `503` if either is unavailable. |
 
 ### Create an order
 
@@ -189,7 +189,9 @@ Full, interactive documentation lives in Swagger at `/api/docs`. The main endpoi
 ```json
 {
   "userId": "user-123",
-  "items": [{ "productId": "<product-id>", "quantity": 2 }]
+  "items": [
+    { "productId": "<product-id>", "quantity": 2 }
+  ]
 }
 ```
 
@@ -261,17 +263,17 @@ The wallet works in **integer minor currency units**. The payment amount and own
 
 ## Reliability & Health
 
-| Concern                    | Approach                                                                                                                                                                                          |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Migrations**             | Versioned. Run `npm run db:run` before starting the application.                                                                                                                                  |
-| **Event delivery**         | Important domain events are written to the PostgreSQL `outbox_events` table in the same transaction as their state changes, then delivered by the in-process poller.                              |
-| **Retries**                | Failed deliveries retry with exponential backoff. After 12 attempts they stay in the table with `dead_at` and `last_error` set for investigation. Delivered and dead-letter records are retained. |
-| **Payment vs. expiration** | They compete through row-locked state transitions. A payment must claim an order before charging its wallet.                                                                                      |
-| **Stale claims**           | A stale `PAYMENT_PROCESSING` claim is recovered after its two-minute lease, and late payments are compensated.                                                                                    |
-| **Atomic debits**          | Payment debits and their outcome events are committed atomically.                                                                                                                                 |
-| **Health endpoint**        | `GET /health` checks PostgreSQL and Redis and returns HTTP `503` if either is down.                                                                                                               |
-| **Logging**                | JSON logs. Event-delivery records include `eventId`, `eventName` and `orderId` when available.                                                                                                    |
-| **Queue retries**          | BullMQ expiration jobs retry with backoff; failed jobs are retained (up to 100 per queue).                                                                                                        |
+| Concern | Approach |
+|---|---|
+| **Migrations** | Versioned. Run `npm run db:run` before starting the application. |
+| **Event delivery** | Important domain events are written to the PostgreSQL `outbox_events` table in the same transaction as their state changes, then delivered by the in-process poller. |
+| **Retries** | Failed deliveries retry with exponential backoff. After 12 attempts they stay in the table with `dead_at` and `last_error` set for investigation. Delivered and dead-letter records are retained. |
+| **Payment vs. expiration** | They compete through row-locked state transitions. A payment must claim an order before charging its wallet. |
+| **Stale claims** | A stale `PAYMENT_PROCESSING` claim is recovered after its two-minute lease, and late payments are compensated. |
+| **Atomic debits** | Payment debits and their outcome events are committed atomically. |
+| **Health endpoint** | `GET /health` checks PostgreSQL and Redis and returns HTTP `503` if either is down. |
+| **Logging** | JSON logs. Event-delivery records include `eventId`, `eventName` and `orderId` when available. |
+| **Queue retries** | BullMQ expiration jobs retry with backoff; failed jobs are retained (up to 100 per queue). |
 
 ## Testing
 
