@@ -25,6 +25,31 @@ export interface OrderExpiredPayload extends EventMetadata {
   orderId: string;
 }
 
+export interface OrderPaymentClaimRequestedPayload extends EventMetadata {
+  requestId: string;
+  orderId: string;
+}
+
+export interface OrderPaymentClaimedPayload extends EventMetadata {
+  orderId: string;
+  processingUntil: string;
+}
+
+export interface OrderPaymentRecoveryRequestedPayload extends EventMetadata {
+  requestId: string;
+  orderId: string;
+}
+
+export interface OrderPaymentClaimResponse {
+  requestId: string;
+  claimed: boolean;
+}
+
+export interface OrderPaymentRecoveryResponse {
+  requestId: string;
+  expiredEvent: OrderExpiredPayload | null;
+}
+
 export interface OrderExpirationRequestedPayload extends EventMetadata {
   requestId: string;
   orderId: string;
@@ -32,7 +57,7 @@ export interface OrderExpirationRequestedPayload extends EventMetadata {
 
 export interface OrderExpirationResponse {
   requestId: string;
-  expired: boolean;
+  expiredEvent: OrderExpiredPayload | null;
 }
 
 export interface InventoryReservedPayload extends EventMetadata {
@@ -117,6 +142,9 @@ export interface EventPayloads {
   [EVENT_NAMES.CATALOG_PRICES_REQUESTED]: CatalogPricesRequestedPayload;
   [EVENT_NAMES.ORDER_PAYMENT_DETAILS_REQUESTED]: OrderPaymentDetailsRequestedPayload;
   [EVENT_NAMES.ORDER_PAYMENT_CONFIRMED]: OrderPaymentConfirmedPayload;
+  [EVENT_NAMES.ORDER_PAYMENT_CLAIM_REQUESTED]: OrderPaymentClaimRequestedPayload;
+  [EVENT_NAMES.ORDER_PAYMENT_CLAIMED]: OrderPaymentClaimedPayload;
+  [EVENT_NAMES.ORDER_PAYMENT_RECOVERY_REQUESTED]: OrderPaymentRecoveryRequestedPayload;
   [EVENT_NAMES.ORDER_EXPIRATION_REQUESTED]: OrderExpirationRequestedPayload;
 }
 
@@ -125,4 +153,6 @@ export interface EventResponses {
   [EVENT_NAMES.ORDER_PAYMENT_DETAILS_REQUESTED]: OrderPaymentDetailsResponse;
   [EVENT_NAMES.ORDER_PAYMENT_CONFIRMED]: OrderPaymentConfirmedResponse;
   [EVENT_NAMES.ORDER_EXPIRATION_REQUESTED]: OrderExpirationResponse;
+  [EVENT_NAMES.ORDER_PAYMENT_CLAIM_REQUESTED]: OrderPaymentClaimResponse;
+  [EVENT_NAMES.ORDER_PAYMENT_RECOVERY_REQUESTED]: OrderPaymentRecoveryResponse;
 }
