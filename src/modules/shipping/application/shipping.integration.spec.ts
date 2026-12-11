@@ -8,12 +8,15 @@ import { EventBusService } from '../../../shared/events/event-bus.service.js';
 import { EVENT_NAMES } from '../../../shared/events/event-names.js';
 import { CreateOrders1764980000000 } from '../../../shared/database/migrations/1764980000000-CreateOrders.js';
 import { CreateShipments1765000000000 } from '../../../shared/database/migrations/1765000000000-CreateShipments.js';
+import { CreateEngagementRecords1765010000000 } from '../../../shared/database/migrations/1765010000000-CreateEngagementRecords.js';
 import { OrderStatus } from '../../orders/domain/order.js';
 import { OrderEntity } from '../../orders/infrastructure/order.entity.js';
 import { OrderItemEntity } from '../../orders/infrastructure/order-item.entity.js';
 import { OrdersModule } from '../../orders/orders.module.js';
 import { ShipmentEntity } from '../infrastructure/shipment.entity.js';
 import { ShippingModule } from '../shipping.module.js';
+import { EngagementModule } from '../../engagement/engagement.module.js';
+import { EngagementService } from '../../engagement/application/engagement.service.js';
 
 const databaseUrl = process.env.CATALOG_TEST_DATABASE_URL;
 const describeWithDatabase = databaseUrl ? describe : describe.skip;
@@ -43,7 +46,11 @@ describeWithDatabase('Shipping integration (PostgreSQL)', () => {
       type: 'postgres',
       url: databaseUrl,
       entities,
-      migrations: [CreateOrders1764980000000, CreateShipments1765000000000],
+      migrations: [
+        CreateOrders1764980000000,
+        CreateShipments1765000000000,
+        CreateEngagementRecords1765010000000,
+      ],
       extra: { options: `-c search_path=${schemaName}` },
       synchronize: false,
       migrationsRun: false,
@@ -68,6 +75,7 @@ describeWithDatabase('Shipping integration (PostgreSQL)', () => {
         EventsModule,
         OrdersModule,
         ShippingModule,
+        EngagementModule,
       ],
     }).compile();
     await moduleRef.init();
@@ -77,7 +85,9 @@ describeWithDatabase('Shipping integration (PostgreSQL)', () => {
   });
 
   beforeEach(async () => {
-    await dataSource.query('TRUNCATE shipments, order_items, orders CASCADE');
+    await dataSource.query(
+      'TRUNCATE engagement_notifications, loyalty_points, shipments, order_items, orders CASCADE',
+    );
   });
 
   afterAll(async () => {
@@ -148,8 +158,96 @@ describeWithDatabase('Shipping integration (PostgreSQL)', () => {
         orderId: order.id,
         trackingCode: shipment.trackingCode,
       });
+      const points: Array<{ count: number }> = await dataSource.query(
+        'SELECT count(*)::integer AS count FROM loyalty_points WHERE order_id = $1',
+        [order.id],
+      );
+      const notifications: Array<{ event_type: string; count: number }> =
+        await dataSource.query(
+          `SELECT event_type, count(*)::integer AS count
+           FROM engagement_notifications
+           WHERE order_id = $1
+           GROUP BY event_type
+           ORDER BY event_type`,
+          [order.id],
+        );
+      expect(points[0]?.count).toBe(1);
+      expect(notifications).toEqual([
+        { event_type: 'payment.completed', count: 2 },
+        { event_type: 'shipment.dispatched', count: 1 },
+      ]);
     } finally {
       emitter.removeListener(EVENT_NAMES.SHIPMENT_DISPATCHED, dispatched);
     }
+  });
+
+  it('continues payment and shipping when Engagement handlers fail', async () => {
+    const order = await dataSource.getRepository(OrderEntity).save({
+      userId: 'shipping-user',
+      status: OrderStatus.AWAITING_PAYMENT,
+      totalMinor: 1250,
+      items: [],
+    });
+    const engagement = moduleRef.get(EngagementService);
+    const paymentFailure = vi
+      .spyOn(engagement, 'handlePaymentCompleted')
+      .mockRejectedValue(new Error('simulated engagement failure'));
+    const shipmentFailure = vi
+      .spyOn(engagement, 'handleShipmentDispatched')
+      .mockRejectedValue(new Error('simulated notification failure'));
+
+    try {
+      await expect(
+        eventBus.emit(EVENT_NAMES.PAYMENT_COMPLETED, {
+          eventId: randomUUID(),
+          occurredAt: new Date().toISOString(),
+          orderId: order.id,
+          userId: order.userId,
+          amountMinor: order.totalMinor,
+        }),
+      ).resolves.toBeUndefined();
+
+      const updatedOrder = await dataSource
+        .getRepository(OrderEntity)
+        .findOneByOrFail({ id: order.id });
+      expect(updatedOrder.status).toBe(OrderStatus.SHIPPED);
+      expect(
+        await dataSource
+          .getRepository(ShipmentEntity)
+          .countBy({ orderId: order.id }),
+      ).toBe(1);
+      expect(paymentFailure).toHaveBeenCalledOnce();
+      expect(shipmentFailure).toHaveBeenCalledOnce();
+    } finally {
+      paymentFailure.mockRestore();
+      shipmentFailure.mockRestore();
+    }
+  });
+
+  it('records an idempotent simulated notification when an order expires', async () => {
+    const order = await dataSource.getRepository(OrderEntity).save({
+      userId: 'shipping-user',
+      status: OrderStatus.EXPIRED,
+      totalMinor: 1250,
+      items: [],
+    });
+    const event = {
+      eventId: randomUUID(),
+      occurredAt: new Date().toISOString(),
+      orderId: order.id,
+    };
+
+    await eventBus.emit(EVENT_NAMES.ORDER_EXPIRED, event);
+    await eventBus.emit(EVENT_NAMES.ORDER_EXPIRED, event);
+
+    const records: Array<{ notifications: number; points: number }> =
+      await dataSource.query(
+        `SELECT
+          (SELECT count(*)::integer FROM engagement_notifications
+           WHERE event_id = $1 AND event_type = 'order.expired') AS notifications,
+          (SELECT count(*)::integer FROM loyalty_points WHERE order_id = $2) AS points`,
+        [event.eventId, order.id],
+      );
+    expect(records).toEqual([{ notifications: 1, points: 0 }]);
   });
 });
