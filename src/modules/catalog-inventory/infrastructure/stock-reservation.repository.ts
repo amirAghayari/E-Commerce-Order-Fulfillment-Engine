@@ -3,6 +3,13 @@ import { DataSource, EntityManager } from 'typeorm';
 import type { StockReservationItem } from '../domain/stock-reservation.js';
 import { InsufficientStockError } from '../domain/insufficient-stock.error.js';
 import { ProductNotFoundError } from '../domain/product-not-found.error.js';
+import { appendOutboxEvent } from '../../../shared/events/outbox-event.store.js';
+import { EVENT_NAMES } from '../../../shared/events/event-names.js';
+import type {
+  EventMetadata,
+  InventoryReleasedPayload,
+  InventoryReservedPayload,
+} from '../../../shared/events/event-payloads.js';
 
 interface StoredReservation {
   productId: string;
@@ -17,6 +24,7 @@ export class StockReservationRepository {
   async reserve(
     orderId: string,
     items: readonly StockReservationItem[],
+    metadata: EventMetadata,
   ): Promise<'reserved' | 'already-reserved' | 'different-reservation'> {
     return this.dataSource.transaction(async (manager) => {
       await this.lockOrder(manager, orderId);
@@ -33,7 +41,9 @@ export class StockReservationRepository {
           items.every(
             ({ productId, quantity }) => byProduct.get(productId) === quantity,
           );
-        return matches ? 'already-reserved' : 'different-reservation';
+        if (!matches) return 'different-reservation';
+        await this.appendReserved(manager, orderId, metadata);
+        return 'already-reserved';
       }
       for (const item of items) {
         const updated = await this.queryReturningRows<{ id: string }>(
@@ -55,12 +65,13 @@ export class StockReservationRepository {
           [orderId, item.productId, item.quantity],
         );
       }
+      await this.appendReserved(manager, orderId, metadata);
       return 'reserved';
     });
   }
 
   // this method is used for releasing stock reservations for a given order. It takes an orderId and performs a transaction to delete the stock reservations associated with that order and update the available and reserved stock for each product accordingly.
-  async release(orderId: string): Promise<boolean> {
+  async release(orderId: string, metadata: EventMetadata): Promise<boolean> {
     return this.dataSource.transaction(async (manager) => {
       await this.lockOrder(manager, orderId);
       const reservations = await this.queryReturningRows<StoredReservation>(
@@ -83,8 +94,26 @@ export class StockReservationRepository {
           );
       }
 
+      const event: InventoryReleasedPayload = {
+        ...metadata,
+        orderId,
+      };
+      await appendOutboxEvent(manager, EVENT_NAMES.INVENTORY_RELEASED, event);
       return true;
     });
+  }
+
+  private appendReserved(
+    manager: EntityManager,
+    orderId: string,
+    metadata: EventMetadata,
+  ): Promise<string> {
+    const event: InventoryReservedPayload = {
+      eventId: `${metadata.eventId}:inventory.reserved`,
+      occurredAt: metadata.occurredAt,
+      orderId,
+    };
+    return appendOutboxEvent(manager, EVENT_NAMES.INVENTORY_RESERVED, event);
   }
 
   private async lockOrder(

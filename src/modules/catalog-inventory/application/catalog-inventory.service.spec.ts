@@ -6,6 +6,8 @@ import { Product } from '../infrastructure/product.entity.js';
 import { ProductRepository } from '../infrastructure/product.repository.js';
 import { StockReservationRepository } from '../infrastructure/stock-reservation.repository.js';
 import { InsufficientStockError } from '../domain/insufficient-stock.error.js';
+import { CreateOrders1764980000000 } from '../../../shared/database/migrations/1764980000000-CreateOrders.js';
+import { HardenOrderProcessing1765020000000 } from '../../../shared/database/migrations/1765020000000-HardenOrderProcessing.js';
 
 const databaseUrl = process.env.CATALOG_TEST_DATABASE_URL;
 const describeWithDatabase = databaseUrl ? describe : describe.skip;
@@ -31,7 +33,11 @@ describeWithDatabase('CatalogInventoryService (PostgreSQL)', () => {
       type: 'postgres',
       url: databaseUrl,
       entities: [Product],
-      migrations: [CreateCatalogInventory1764970000000],
+      migrations: [
+        CreateCatalogInventory1764970000000,
+        CreateOrders1764980000000,
+        HardenOrderProcessing1765020000000,
+      ],
       extra: { options: `-c search_path=${schemaName}` },
       synchronize: false,
       migrationsRun: false,
@@ -81,9 +87,11 @@ describeWithDatabase('CatalogInventoryService (PostgreSQL)', () => {
   it('allows exactly ten of fifty simultaneous one-unit reservations', async () => {
     const results = await Promise.allSettled(
       Array.from({ length: 50 }, (_, index) =>
-        service.reserveStock(`order-${index}`, [
-          { productId: product.id, quantity: 1 },
-        ]),
+        service.reserveStock(
+          `order-${index}`,
+          [{ productId: product.id, quantity: 1 }],
+          { eventId: `event-${index}`, occurredAt: new Date().toISOString() },
+        ),
       ),
     );
 
@@ -123,10 +131,20 @@ describeWithDatabase('CatalogInventoryService (PostgreSQL)', () => {
   it('reserves an order once and releases its stock only once', async () => {
     const items = [{ productId: product.id, quantity: 3 }];
 
-    await service.reserveStock('repeat-order', items);
-    await service.reserveStock('repeat-order', items);
-    await service.releaseStock('repeat-order');
-    await service.releaseStock('repeat-order');
+    const metadata = {
+      eventId: 'repeat-event',
+      occurredAt: new Date().toISOString(),
+    };
+    await service.reserveStock('repeat-order', items, metadata);
+    await service.reserveStock('repeat-order', items, metadata);
+    await service.releaseStock('repeat-order', {
+      eventId: 'release-event',
+      occurredAt: new Date().toISOString(),
+    });
+    await service.releaseStock('repeat-order', {
+      eventId: 'release-event',
+      occurredAt: new Date().toISOString(),
+    });
 
     const currentProduct = await dataSource
       .getRepository(Product)

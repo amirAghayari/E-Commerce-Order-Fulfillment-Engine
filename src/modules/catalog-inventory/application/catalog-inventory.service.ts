@@ -7,6 +7,7 @@ import {
 import { CreateProductDto } from './dto/create-product.dto.js';
 import { UpdateProductDto } from './dto/update-product.dto.js';
 import type { StockReservationItem } from '../domain/stock-reservation.js';
+import type { EventMetadata } from '../../../shared/events/event-payloads.js';
 import { Product } from '../infrastructure/product.entity.js';
 import { ProductRepository } from '../infrastructure/product.repository.js';
 import { StockReservationRepository } from '../infrastructure/stock-reservation.repository.js';
@@ -62,11 +63,13 @@ export class CatalogInventoryService {
   async reserveStock(
     orderId: string,
     items: readonly StockReservationItem[],
+    metadata: EventMetadata,
   ): Promise<void> {
     this.validateOrderId(orderId);
     const result = await this.reservations.reserve(
       orderId,
       this.normalizeItems(items),
+      metadata,
     );
     if (result === 'different-reservation') {
       throw new ConflictException(
@@ -75,9 +78,12 @@ export class CatalogInventoryService {
     }
   }
 
-  async releaseStock(orderId: string): Promise<boolean> {
+  async releaseStock(
+    orderId: string,
+    metadata: EventMetadata,
+  ): Promise<boolean> {
     this.validateOrderId(orderId);
-    return this.reservations.release(orderId);
+    return this.reservations.release(orderId, metadata);
   }
 
   private validateOrderId(orderId: string): void {

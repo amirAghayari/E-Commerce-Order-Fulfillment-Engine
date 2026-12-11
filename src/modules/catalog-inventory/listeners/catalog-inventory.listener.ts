@@ -18,10 +18,18 @@ export class CatalogInventoryListener {
     private readonly eventBus: EventBusService,
   ) {}
 
-  @OnEvent(EVENT_NAMES.ORDER_PLACED)
+  @OnEvent(EVENT_NAMES.ORDER_PLACED, { suppressErrors: false })
   async handleOrderPlaced(event: OrderPlacedPayload): Promise<void> {
+    const reservedEvent = {
+      eventId: `${event.eventId}:inventory.reserved`,
+      occurredAt: event.occurredAt,
+    };
     try {
-      await this.catalogInventory.reserveStock(event.orderId, event.items);
+      await this.catalogInventory.reserveStock(
+        event.orderId,
+        event.items,
+        reservedEvent,
+      );
     } catch (error) {
       if (
         error instanceof InsufficientStockError ||
@@ -35,18 +43,17 @@ export class CatalogInventoryListener {
     }
 
     await this.eventBus.emit(EVENT_NAMES.INVENTORY_RESERVED, {
-      eventId: `${event.eventId}:inventory.reserved`,
-      occurredAt: new Date().toISOString(),
+      ...reservedEvent,
       orderId: event.orderId,
     });
   }
 
-  @OnEvent(EVENT_NAMES.ORDER_CANCELLED)
+  @OnEvent(EVENT_NAMES.ORDER_CANCELLED, { suppressErrors: false })
   async handleOrderCancelled(event: OrderCancelledPayload): Promise<void> {
     await this.releaseStock(event);
   }
 
-  @OnEvent(EVENT_NAMES.ORDER_EXPIRED)
+  @OnEvent(EVENT_NAMES.ORDER_EXPIRED, { suppressErrors: false })
   async handleOrderExpired(event: OrderExpiredPayload): Promise<void> {
     await this.releaseStock(event);
   }
@@ -54,12 +61,18 @@ export class CatalogInventoryListener {
   private async releaseStock(
     event: OrderCancelledPayload | OrderExpiredPayload,
   ): Promise<void> {
-    const released = await this.catalogInventory.releaseStock(event.orderId);
+    const releasedEvent = {
+      eventId: `${event.eventId}:inventory.released`,
+      occurredAt: event.occurredAt,
+    };
+    const released = await this.catalogInventory.releaseStock(
+      event.orderId,
+      releasedEvent,
+    );
     if (!released) return;
 
     await this.eventBus.emit(EVENT_NAMES.INVENTORY_RELEASED, {
-      eventId: `${event.eventId}:inventory.released`,
-      occurredAt: new Date().toISOString(),
+      ...releasedEvent,
       orderId: event.orderId,
     });
   }
@@ -70,7 +83,7 @@ export class CatalogInventoryListener {
   ): Promise<void> {
     await this.eventBus.emit(EVENT_NAMES.INVENTORY_INSUFFICIENT, {
       eventId: `${event.eventId}:inventory.insufficient`,
-      occurredAt: new Date().toISOString(),
+      occurredAt: event.occurredAt,
       orderId: event.orderId,
       unavailableProductIds,
     });
