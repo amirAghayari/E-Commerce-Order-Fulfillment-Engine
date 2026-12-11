@@ -1,3 +1,4 @@
+import { ConsoleLogger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule, ObserveInstrument } from './app.module.js';
@@ -5,7 +6,13 @@ import { AppModule, ObserveInstrument } from './app.module.js';
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
     instrument: ObserveInstrument,
+    logger: new ConsoleLogger({
+      json: true,
+      logLevels: ['log', 'warn', 'error', 'fatal'],
+      redact: ['password', 'authorization'],
+    }),
   });
+  app.enableShutdownHooks();
 
   const config = new DocumentBuilder()
     .setTitle('E-Commerce Order Fulfillment Engine API')
