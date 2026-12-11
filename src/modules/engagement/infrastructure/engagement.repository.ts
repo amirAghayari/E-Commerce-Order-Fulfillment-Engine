@@ -1,0 +1,89 @@
+import { Injectable } from '@nestjs/common';
+import { DataSource, EntityManager } from 'typeorm';
+import { EngagementNotificationEntity } from './engagement-notification.entity.js';
+import { LoyaltyPointEntity } from './loyalty-point.entity.js';
+import { EVENT_NAMES } from '../../../shared/events/event-names.js';
+import type {
+  PaymentCompletedPayload,
+  OrderExpiredPayload,
+  ShipmentDispatchedPayload,
+} from '../../../shared/events/event-payloads.js';
+
+@Injectable()
+export class EngagementRepository {
+  constructor(private readonly dataSource: DataSource) {}
+
+  recordPaymentCompleted(event: PaymentCompletedPayload): Promise<void> {
+    return this.dataSource.transaction(async (manager) => {
+      await manager
+        .getRepository(LoyaltyPointEntity)
+        .createQueryBuilder()
+        .insert()
+        .values({ orderId: event.orderId, userId: event.userId, points: 1 })
+        .orIgnore()
+        .execute();
+      await this.recordNotification(
+        manager,
+        event.eventId,
+        EVENT_NAMES.PAYMENT_COMPLETED,
+        event.orderId,
+        event.userId,
+        'Payment received. One loyalty point was awarded.',
+        event.occurredAt,
+      );
+    });
+  }
+
+  recordOrderExpired(event: OrderExpiredPayload): Promise<void> {
+    return this.dataSource.transaction(async (manager) => {
+      await this.recordNotification(
+        manager,
+        event.eventId,
+        EVENT_NAMES.ORDER_EXPIRED,
+        event.orderId,
+        null,
+        'Your unpaid order has expired.',
+        event.occurredAt,
+      );
+    });
+  }
+
+  recordShipmentDispatched(event: ShipmentDispatchedPayload): Promise<void> {
+    return this.dataSource.transaction(async (manager) => {
+      await this.recordNotification(
+        manager,
+        event.eventId,
+        EVENT_NAMES.SHIPMENT_DISPATCHED,
+        event.orderId,
+        null,
+        `Your order has shipped. Tracking code: ${event.trackingCode}`,
+        event.occurredAt,
+      );
+    });
+  }
+
+  private async recordNotification(
+    manager: EntityManager,
+    eventId: string,
+    eventType: string,
+    orderId: string,
+    userId: string | null,
+    message: string,
+    occurredAt: string,
+  ): Promise<void> {
+    await manager
+      .getRepository(EngagementNotificationEntity)
+      .createQueryBuilder()
+      .insert()
+      .values({
+        eventId,
+        eventType,
+        orderId,
+        userId,
+        message,
+        occurredAt: new Date(occurredAt),
+      })
+      .orIgnore()
+      .execute();
+  }
+}
