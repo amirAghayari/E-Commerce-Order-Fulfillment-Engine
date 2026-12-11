@@ -89,6 +89,8 @@ The Expirations module schedules a durable BullMQ job when inventory is reserved
 
 On `payment.completed`, Shipping verifies the order payment through a typed event contract, creates at most one shipment per order, and emits `shipment.dispatched` with its tracking code. Orders then transitions the paid order to `SHIPPED`.
 
+Engagement listens for payment, expiry, and dispatch events. It records a single loyalty point per paid order and simulated notifications in PostgreSQL. These are best-effort side effects: listener errors are suppressed and logged by Nest so they do not stop order processing; failed engagement writes are not retried.
+
 ## Payments wallet
 
 The demo wallet uses integer minor currency units. Fund a test wallet with `POST /wallets/:userId/fund` and `{ "eventId": "<uuid>", "amountMinor": 5000 }`, then pay an order with `POST /payments` and `{ "eventId": "<uuid>", "orderId": "<uuid>", "userId": "user-123" }`. Payment amounts and ownership are loaded from Orders, never accepted from the payment request. A payment event ID can only debit once; retries replay the saved result and event. Expiring or cancelling a completed order refunds its wallet once.
