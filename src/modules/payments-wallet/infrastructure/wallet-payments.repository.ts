@@ -5,6 +5,12 @@ import { WalletTransactionType } from '../domain/wallet-transaction-type.js';
 import { PaymentEntity } from './payment.entity.js';
 import { WalletEntity } from './wallet.entity.js';
 import { WalletTransactionEntity } from './wallet-transaction.entity.js';
+import { EVENT_NAMES } from '../../../shared/events/event-names.js';
+import type {
+  PaymentCompletedPayload,
+  PaymentFailedPayload,
+} from '../../../shared/events/event-payloads.js';
+import { appendOutboxEvent } from '../../../shared/events/outbox-event.store.js';
 
 const MAX_POSTGRES_INTEGER = 2_147_483_647;
 
@@ -172,7 +178,26 @@ export class WalletPaymentsRepository {
         status: completed ? PaymentStatus.COMPLETED : PaymentStatus.FAILED,
         failureReason: completed ? null : 'insufficient_funds',
       });
-      return manager.save(PaymentEntity, payment);
+      const saved = await manager.save(PaymentEntity, payment);
+      const metadata = {
+        eventId: saved.eventId,
+        occurredAt: saved.createdAt.toISOString(),
+        orderId: saved.orderId,
+        userId: saved.userId,
+        amountMinor: saved.amountMinor,
+      };
+      if (saved.status === PaymentStatus.COMPLETED) {
+        const event: PaymentCompletedPayload = metadata;
+        await appendOutboxEvent(manager, EVENT_NAMES.PAYMENT_COMPLETED, event);
+      } else {
+        const event: PaymentFailedPayload = {
+          ...metadata,
+          reason: saved.failureReason ?? 'payment_failed',
+        };
+        await appendOutboxEvent(manager, EVENT_NAMES.PAYMENT_FAILED, event);
+      }
+
+      return saved;
     });
   }
 

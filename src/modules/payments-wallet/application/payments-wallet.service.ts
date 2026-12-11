@@ -113,12 +113,28 @@ export class PaymentsWalletService {
       throw new Error('Orders returned an invalid payment amount');
     }
 
+    const claimRequestId = randomUUID();
+    const claim = await this.eventBus.request(
+      EVENT_NAMES.ORDER_PAYMENT_CLAIM_REQUESTED,
+      {
+        eventId: claimRequestId,
+        requestId: claimRequestId,
+        occurredAt: new Date().toISOString(),
+        orderId: input.orderId,
+      },
+    );
+    if (claim.requestId !== claimRequestId || !claim.claimed) {
+      throw new ConflictException(
+        `Order ${input.orderId} is no longer available for payment`,
+      );
+    }
+
     const payment = await this.repository.chargeWallet({
       eventId: input.eventId,
       orderId: order.orderId,
       userId: order.userId,
       amountMinor: order.amountMinor,
-      canPay: order.status === OrderStatus.AWAITING_PAYMENT,
+      canPay: true,
     });
 
     await this.publishPaymentResult(payment);

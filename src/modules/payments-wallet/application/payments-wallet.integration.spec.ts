@@ -9,13 +9,14 @@ import { OrdersModule } from '../../orders/orders.module.js';
 import { CreateOrders1764980000000 } from '../../../shared/database/migrations/1764980000000-CreateOrders.js';
 import { EventsModule } from '../../../shared/events/events.module.js';
 import { EventBusService } from '../../../shared/events/event-bus.service.js';
-import { EVENT_NAMES } from '../../../shared/events/event-names.js';
 import { CreatePaymentsWallet1764990000000 } from '../../../shared/database/migrations/1764990000000-CreatePaymentsWallet.js';
 import { PaymentEntity } from '../infrastructure/payment.entity.js';
 import { WalletEntity } from '../infrastructure/wallet.entity.js';
 import { WalletTransactionEntity } from '../infrastructure/wallet-transaction.entity.js';
 import { PaymentsWalletModule } from '../payments-wallet.module.js';
 import { PaymentsWalletService } from './payments-wallet.service.js';
+import { HardenOrderProcessing1765020000000 } from '../../../shared/database/migrations/1765020000000-HardenOrderProcessing.js';
+import { EVENT_NAMES } from '../../../shared/events/event-names.js';
 
 const databaseUrl = process.env.CATALOG_TEST_DATABASE_URL;
 const describeWithDatabase = databaseUrl ? describe : describe.skip;
@@ -57,6 +58,7 @@ describeWithDatabase('PaymentsWallet integration (PostgreSQL)', () => {
       migrations: [
         CreateOrders1764980000000,
         CreatePaymentsWallet1764990000000,
+        HardenOrderProcessing1765020000000,
       ],
       extra: { options: `-c search_path=${schemaName}` },
       synchronize: false,
@@ -226,5 +228,94 @@ describeWithDatabase('PaymentsWallet integration (PostgreSQL)', () => {
     expect(wallet.balanceMinor).toBe(5000);
     expect(refundRows[0]?.count).toBe(1);
     expect(payment.status).toBe('REFUNDED');
+  });
+
+  it('serializes competing payment and expiration so only one can win', async () => {
+    const order = await createAwaitingPaymentOrder(2500);
+    await payments.fundWallet(userId, randomUUID(), 5000);
+    const paymentEventId = randomUUID();
+    const expirationRequestId = randomUUID();
+
+    const [paymentResult, expirationResult] = await Promise.allSettled([
+      payments.payOrder({
+        eventId: paymentEventId,
+        orderId: order.id,
+        userId,
+      }),
+      eventBus.request(EVENT_NAMES.ORDER_EXPIRATION_REQUESTED, {
+        eventId: expirationRequestId,
+        requestId: expirationRequestId,
+        occurredAt: new Date().toISOString(),
+        orderId: order.id,
+      }),
+    ]);
+
+    const wallet = await dataSource
+      .getRepository(WalletEntity)
+      .findOneByOrFail({ userId });
+    const debitRows: Array<{ count: number }> = await dataSource.query(
+      "SELECT count(*)::integer AS count FROM wallet_transactions WHERE type = 'DEBIT'",
+    );
+    const finalOrder = await dataSource
+      .getRepository(OrderEntity)
+      .findOneByOrFail({ id: order.id });
+
+    if (finalOrder.status === OrderStatus.PAID) {
+      expect(paymentResult.status).toBe('fulfilled');
+      expect(wallet.balanceMinor).toBe(2500);
+      expect(debitRows[0]?.count).toBe(1);
+    } else {
+      expect(finalOrder.status).toBe(OrderStatus.EXPIRED);
+      expect(paymentResult.status).toBe('rejected');
+      expect(wallet.balanceMinor).toBe(5000);
+      expect(debitRows[0]?.count).toBe(0);
+    }
+
+    expect(
+      expirationResult.status === 'fulfilled'
+        ? expirationResult.value.expiredEvent !== null
+        : false,
+    ).toBe(finalOrder.status === OrderStatus.EXPIRED);
+  });
+
+  it('recovers a payment claim abandoned before wallet charging', async () => {
+    const order = await createAwaitingPaymentOrder(2500);
+    await payments.fundWallet(userId, randomUUID(), 5000);
+    const claimRequestId = randomUUID();
+    const claim = await eventBus.request(
+      EVENT_NAMES.ORDER_PAYMENT_CLAIM_REQUESTED,
+      {
+        eventId: claimRequestId,
+        requestId: claimRequestId,
+        occurredAt: new Date().toISOString(),
+        orderId: order.id,
+      },
+    );
+    expect(claim.claimed).toBe(true);
+
+    await dataSource.query(
+      "UPDATE orders SET payment_processing_until = now() - interval '1 second' WHERE id = $1",
+      [order.id],
+    );
+    const recoveryRequestId = randomUUID();
+    const recovery = await eventBus.request(
+      EVENT_NAMES.ORDER_PAYMENT_RECOVERY_REQUESTED,
+      {
+        eventId: recoveryRequestId,
+        requestId: recoveryRequestId,
+        occurredAt: new Date().toISOString(),
+        orderId: order.id,
+      },
+    );
+
+    const finalOrder = await dataSource
+      .getRepository(OrderEntity)
+      .findOneByOrFail({ id: order.id });
+    const wallet = await dataSource
+      .getRepository(WalletEntity)
+      .findOneByOrFail({ userId });
+    expect(recovery.expiredEvent?.orderId).toBe(order.id);
+    expect(finalOrder.status).toBe(OrderStatus.EXPIRED);
+    expect(wallet.balanceMinor).toBe(5000);
   });
 });
