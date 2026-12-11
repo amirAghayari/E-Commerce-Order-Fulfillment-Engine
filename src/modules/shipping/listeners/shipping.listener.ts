@@ -8,7 +8,7 @@ import { ShippingService } from '../application/shipping.service.js';
 export class ShippingListener {
   constructor(private readonly shipping: ShippingService) {}
 
-  @OnEvent(EVENT_NAMES.PAYMENT_COMPLETED)
+  @OnEvent(EVENT_NAMES.PAYMENT_COMPLETED, { suppressErrors: false })
   async handlePaymentCompleted(event: PaymentCompletedPayload): Promise<void> {
     await this.shipping.dispatchForPaidOrder(event.orderId);
   }

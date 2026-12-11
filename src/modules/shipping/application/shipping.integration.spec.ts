@@ -17,6 +17,9 @@ import { ShipmentEntity } from '../infrastructure/shipment.entity.js';
 import { ShippingModule } from '../shipping.module.js';
 import { EngagementModule } from '../../engagement/engagement.module.js';
 import { EngagementService } from '../../engagement/application/engagement.service.js';
+import { EngagementNotificationEntity } from '../../engagement/infrastructure/engagement-notification.entity.js';
+import { LoyaltyPointEntity } from '../../engagement/infrastructure/loyalty-point.entity.js';
+import { HardenOrderProcessing1765020000000 } from '../../../shared/database/migrations/1765020000000-HardenOrderProcessing.js';
 
 const databaseUrl = process.env.CATALOG_TEST_DATABASE_URL;
 const describeWithDatabase = databaseUrl ? describe : describe.skip;
@@ -41,7 +44,13 @@ describeWithDatabase('Shipping integration (PostgreSQL)', () => {
       await adminDataSource.destroy();
     }
 
-    const entities = [OrderEntity, OrderItemEntity, ShipmentEntity];
+    const entities = [
+      OrderEntity,
+      OrderItemEntity,
+      ShipmentEntity,
+      EngagementNotificationEntity,
+      LoyaltyPointEntity,
+    ];
     const migrationDataSource = new DataSource({
       type: 'postgres',
       url: databaseUrl,
@@ -50,6 +59,7 @@ describeWithDatabase('Shipping integration (PostgreSQL)', () => {
         CreateOrders1764980000000,
         CreateShipments1765000000000,
         CreateEngagementRecords1765010000000,
+        HardenOrderProcessing1765020000000,
       ],
       extra: { options: `-c search_path=${schemaName}` },
       synchronize: false,
@@ -149,12 +159,8 @@ describeWithDatabase('Shipping integration (PostgreSQL)', () => {
       expect(updatedOrder.status).toBe(OrderStatus.SHIPPED);
       expect(shipment.trackingCode).toMatch(/^TRK-[0-9A-F]{32}$/);
       expect(shipmentCount[0]?.count).toBe(1);
-      expect(dispatched).toHaveBeenCalledTimes(2);
+      expect(dispatched).toHaveBeenCalledOnce();
       expect(dispatched.mock.calls[0]?.[0]).toMatchObject({
-        orderId: order.id,
-        trackingCode: shipment.trackingCode,
-      });
-      expect(dispatched.mock.calls[1]?.[0]).toMatchObject({
         orderId: order.id,
         trackingCode: shipment.trackingCode,
       });

@@ -2,6 +2,9 @@ import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { ShipmentEntity } from './shipment.entity.js';
+import { appendOutboxEvent } from '../../../shared/events/outbox-event.store.js';
+import { EVENT_NAMES } from '../../../shared/events/event-names.js';
+import type { ShipmentDispatchedPayload } from '../../../shared/events/event-payloads.js';
 
 @Injectable()
 export class ShipmentsRepository {
@@ -18,12 +21,20 @@ export class ShipmentsRepository {
       const existing = await shipments.findOneBy({ orderId });
       if (existing) return existing;
 
-      return shipments.save(
+      const shipment = await shipments.save(
         shipments.create({
           orderId,
           trackingCode: `TRK-${randomUUID().replaceAll('-', '').toUpperCase()}`,
         }),
       );
+      const event: ShipmentDispatchedPayload = {
+        eventId: `shipment:${shipment.id}:dispatched`,
+        occurredAt: shipment.dispatchedAt.toISOString(),
+        orderId: shipment.orderId,
+        trackingCode: shipment.trackingCode,
+      };
+      await appendOutboxEvent(manager, EVENT_NAMES.SHIPMENT_DISPATCHED, event);
+      return shipment;
     });
   }
 }
