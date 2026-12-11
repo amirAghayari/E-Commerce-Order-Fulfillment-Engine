@@ -15,6 +15,7 @@ import { OrdersModule } from './modules/orders/orders.module.js';
 import { PaymentsWalletModule } from './modules/payments-wallet/payments-wallet.module.js';
 import { ExpirationsModule } from './modules/expirations/expirations.module.js';
 import { ShippingModule } from './modules/shipping/shipping.module.js';
+import { EngagementModule } from './modules/engagement/engagement.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -48,6 +49,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     PaymentsWalletModule,
     ExpirationsModule,
     ShippingModule,
+    EngagementModule,
   ],
   controllers: [AppController],
   providers: [AppService],
