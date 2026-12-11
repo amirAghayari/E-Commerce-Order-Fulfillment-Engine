@@ -16,6 +16,7 @@ import { PaymentsWalletModule } from './modules/payments-wallet/payments-wallet.
 import { ExpirationsModule } from './modules/expirations/expirations.module.js';
 import { ShippingModule } from './modules/shipping/shipping.module.js';
 import { EngagementModule } from './modules/engagement/engagement.module.js';
+import { HealthModule } from './modules/health/health.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -40,6 +41,12 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
       inject: [REDIS_CLIENT],
       useFactory: (redis: Redis) => ({
         connection: redis,
+        defaultJobOptions: {
+          attempts: 5,
+          backoff: { type: 'exponential', delay: 1000 }, // backoff used for retries, in milliseconds
+          removeOnComplete: 1000,
+          removeOnFail: 1000,
+        },
       }),
     }),
     EventsModule,
@@ -50,6 +57,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     ExpirationsModule,
     ShippingModule,
     EngagementModule,
+    HealthModule,
   ],
   controllers: [AppController],
   providers: [AppService],
