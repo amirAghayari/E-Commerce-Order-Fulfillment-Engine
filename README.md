@@ -2,7 +2,7 @@
 
 <img src="https://nestjs.com/img/logo-small.svg" width="96" alt="NestJS logo" />
 
-# Order Management Backend
+# E-Commerce Order Fulfillment Engine
 
 **An event-driven NestJS backend for the full order lifecycle: catalog, orders, inventory, payments, shipping and loyalty.**
 
