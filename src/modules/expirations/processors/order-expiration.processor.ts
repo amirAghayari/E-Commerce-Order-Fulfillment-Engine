@@ -6,6 +6,7 @@ import { EVENT_NAMES } from '../../../shared/events/event-names.js';
 import {
   EXPIRE_ORDER_JOB,
   ORDER_EXPIRATIONS_QUEUE,
+  RECOVER_ORDER_PAYMENT_JOB,
   type OrderExpirationJobData,
 } from '../expiration-queue.js';
 
@@ -17,11 +18,18 @@ export class OrderExpirationProcessor extends WorkerHost {
   }
 
   async process(job: Job<OrderExpirationJobData>): Promise<void> {
-    if (job.name !== EXPIRE_ORDER_JOB) {
+    if (
+      job.name !== EXPIRE_ORDER_JOB &&
+      job.name !== RECOVER_ORDER_PAYMENT_JOB
+    ) {
       throw new Error(`Unsupported order expiration job: ${job.name}`);
     }
 
-    await this.expireOrder(job.data.orderId);
+    if (job.name === EXPIRE_ORDER_JOB) {
+      await this.expireOrder(job.data.orderId);
+      return;
+    }
+    await this.recoverPayment(job.data.orderId);
   }
 
   // Handles the expiration of an order by emitting events to the event bus
@@ -36,12 +44,24 @@ export class OrderExpirationProcessor extends WorkerHost {
         orderId,
       },
     );
-    if (!result.expired) return;
+    if (!result.expiredEvent) return;
 
-    await this.eventBus.emit(EVENT_NAMES.ORDER_EXPIRED, {
-      eventId: `order-expired:${orderId}`,
-      occurredAt: new Date().toISOString(),
-      orderId,
-    });
+    await this.eventBus.emit(EVENT_NAMES.ORDER_EXPIRED, result.expiredEvent);
+  }
+
+  async recoverPayment(orderId: string): Promise<void> {
+    const requestId = randomUUID();
+    const result = await this.eventBus.request(
+      EVENT_NAMES.ORDER_PAYMENT_RECOVERY_REQUESTED,
+      {
+        eventId: requestId,
+        requestId,
+        occurredAt: new Date().toISOString(),
+        orderId,
+      },
+    );
+    if (!result.expiredEvent) return;
+
+    await this.eventBus.emit(EVENT_NAMES.ORDER_EXPIRED, result.expiredEvent);
   }
 }

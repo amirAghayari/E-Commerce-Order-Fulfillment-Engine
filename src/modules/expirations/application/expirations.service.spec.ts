@@ -3,6 +3,7 @@ import { getQueueToken } from '@nestjs/bullmq';
 import { Test } from '@nestjs/testing';
 import type { Job } from 'bullmq';
 import {
+  getPaymentRecoveryJobId,
   getOrderExpirationJobId,
   ORDER_EXPIRATIONS_QUEUE,
   type OrderExpirationJobData,
@@ -50,7 +51,11 @@ describe('ExpirationsService', () => {
       remove,
       getState: vi.fn(),
     } as unknown as Job<OrderExpirationJobData>;
-    queue.getJob.mockResolvedValue(job);
+    queue.getJob.mockImplementation((jobId: string) =>
+      Promise.resolve(
+        jobId === getOrderExpirationJobId('order-123') ? job : undefined,
+      ),
+    );
 
     await expirations.cancel('order-123');
 
@@ -66,7 +71,11 @@ describe('ExpirationsService', () => {
       remove: vi.fn().mockRejectedValue(new Error('job is active')),
       getState,
     } as unknown as Job<OrderExpirationJobData>;
-    queue.getJob.mockResolvedValue(job);
+    queue.getJob.mockImplementation((jobId: string) =>
+      Promise.resolve(
+        jobId === getPaymentRecoveryJobId('order-123') ? job : undefined,
+      ),
+    );
 
     await expect(expirations.cancel('order-123')).resolves.toBeUndefined();
     expect(getState).toHaveBeenCalledOnce();

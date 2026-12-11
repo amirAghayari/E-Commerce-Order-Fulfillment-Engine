@@ -24,7 +24,11 @@ describe('OrderExpirationProcessor', () => {
   it('emits order.expired only when Orders confirms the order expired', async () => {
     eventBus.request.mockResolvedValue({
       requestId: 'request-1',
-      expired: true,
+      expiredEvent: {
+        eventId: 'order-expired:order-123',
+        occurredAt: '2026-12-10T12:00:00.000Z',
+        orderId: 'order-123',
+      },
     });
 
     await processor.expireOrder('order-123');
@@ -45,11 +49,34 @@ describe('OrderExpirationProcessor', () => {
   it('does not expire an order that is no longer awaiting payment', async () => {
     eventBus.request.mockResolvedValue({
       requestId: 'request-1',
-      expired: false,
+      expiredEvent: null,
     });
 
     await processor.expireOrder('order-123');
 
     expect(eventBus.emit).not.toHaveBeenCalled();
+  });
+
+  it('expires an abandoned payment claim after its lease ends', async () => {
+    const expiredEvent = {
+      eventId: 'order-expired:order-123',
+      occurredAt: '2026-12-10T12:00:00.000Z',
+      orderId: 'order-123',
+    };
+    eventBus.request.mockResolvedValue({
+      requestId: 'request-2',
+      expiredEvent,
+    });
+
+    await processor.recoverPayment('order-123');
+
+    expect(eventBus.request).toHaveBeenCalledWith(
+      EVENT_NAMES.ORDER_PAYMENT_RECOVERY_REQUESTED,
+      expect.objectContaining({ orderId: 'order-123' }),
+    );
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      EVENT_NAMES.ORDER_EXPIRED,
+      expiredEvent,
+    );
   });
 });

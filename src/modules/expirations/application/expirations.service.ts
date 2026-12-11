@@ -5,7 +5,9 @@ import type { Queue } from 'bullmq';
 import {
   EXPIRE_ORDER_JOB,
   getOrderExpirationJobId,
+  getPaymentRecoveryJobId,
   ORDER_EXPIRATIONS_QUEUE,
+  RECOVER_ORDER_PAYMENT_JOB,
   type OrderExpirationJobData,
 } from '../expiration-queue.js';
 
@@ -38,7 +40,7 @@ export class ExpirationsService {
         delay: this.delayMs,
         attempts: 5,
         backoff: { type: 'exponential', delay: 1000 },
-        removeOnComplete: true,
+        removeOnComplete: 1000,
         removeOnFail: 100,
       },
     );
@@ -46,7 +48,33 @@ export class ExpirationsService {
 
   // Cancels the expiration job for a specific order
   async cancel(orderId: string): Promise<void> {
-    const job = await this.queue.getJob(getOrderExpirationJobId(orderId));
+    await Promise.all([
+      this.cancelJob(getOrderExpirationJobId(orderId)),
+      this.cancelJob(getPaymentRecoveryJobId(orderId)),
+    ]);
+  }
+
+  async schedulePaymentRecovery(
+    orderId: string,
+    processingUntil: string,
+  ): Promise<void> {
+    const delay = Math.max(0, new Date(processingUntil).getTime() - Date.now());
+    await this.queue.add(
+      RECOVER_ORDER_PAYMENT_JOB,
+      { orderId },
+      {
+        jobId: getPaymentRecoveryJobId(orderId),
+        delay,
+        attempts: 5,
+        backoff: { type: 'exponential', delay: 1000 },
+        removeOnComplete: 1000,
+        removeOnFail: 100,
+      },
+    );
+  }
+
+  private async cancelJob(jobId: string): Promise<void> {
+    const job = await this.queue.getJob(jobId);
     if (!job) return;
 
     try {

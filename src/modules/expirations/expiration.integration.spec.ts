@@ -20,6 +20,7 @@ import { REDIS_CLIENT } from '../../shared/redis/redis.provider.js';
 import { EventBusService } from '../../shared/events/event-bus.service.js';
 import { EVENT_NAMES } from '../../shared/events/event-names.js';
 import { ExpirationsModule } from './expirations.module.js';
+import { HardenOrderProcessing1765020000000 } from '../../shared/database/migrations/1765020000000-HardenOrderProcessing.js';
 import {
   getOrderExpirationJobId,
   ORDER_EXPIRATIONS_QUEUE,
@@ -64,6 +65,7 @@ describeWithServices('Expirations integration (PostgreSQL and Redis)', () => {
       migrations: [
         CreateCatalogInventory1764970000000,
         CreateOrders1764980000000,
+        HardenOrderProcessing1765020000000,
       ],
       extra: { options: `-c search_path=${schemaName}` },
       synchronize: false,
