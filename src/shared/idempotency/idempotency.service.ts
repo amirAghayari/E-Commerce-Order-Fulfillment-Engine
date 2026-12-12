@@ -16,15 +16,7 @@ export class IdempotencyService {
 
     return this.dataSource.transaction(async (manager) => {
       // The claim and handler share a transaction; failures roll back the claim.
-      const inserted: Array<{ event_id: string }> = await manager.query(
-        `INSERT INTO processed_events (event_id, handler_name)
-         VALUES ($1, $2)
-         ON CONFLICT (event_id, handler_name) DO NOTHING
-         RETURNING event_id`,
-        [eventId, handlerName],
-      );
-
-      if (inserted.length === 0) {
+      if (!(await this.claim(manager, eventId, handlerName))) {
         return false;
       }
 
@@ -32,5 +24,27 @@ export class IdempotencyService {
       await fn(manager);
       return true;
     });
+  }
+
+  // Claims an event inside an existing transaction so the claim and the state
+  // change it guards are committed or rolled back together.
+  async claim(
+    manager: EntityManager,
+    eventId: string,
+    handlerName: string,
+  ): Promise<boolean> {
+    if (!eventId || !handlerName) {
+      throw new Error('eventId and handlerName must be non-empty');
+    }
+
+    const inserted: Array<{ event_id: string }> = await manager.query(
+      `INSERT INTO processed_events (event_id, handler_name)
+       VALUES ($1, $2)
+       ON CONFLICT (event_id, handler_name) DO NOTHING
+       RETURNING event_id`,
+      [eventId, handlerName],
+    );
+
+    return inserted.length > 0;
   }
 }
