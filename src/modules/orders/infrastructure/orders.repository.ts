@@ -10,6 +10,7 @@ import type {
   OrderPlacedPayload,
 } from '../../../shared/events/event-payloads.js';
 import { PAYMENT_PROCESSING_TIMEOUT_MS } from '../../../shared/events/payment-processing.js';
+import type { OrderResponse } from '../order-response.js';
 
 interface ICreateOrderRecord {
   userId: string;
@@ -22,6 +23,21 @@ interface ICreateOrderRecord {
     lineTotalMinor: number;
   }>;
 }
+interface IdempotencyRecord {
+  request_hash: string;
+  response: unknown;
+}
+
+interface IOrderIdempotencyInput {
+  key: string;
+  requestHash: string;
+}
+
+interface ICreateOrderResult {
+  created: boolean;
+  requestHash: string;
+  response: OrderResponse;
+}
 
 @Injectable()
 export class OrdersRepository {
@@ -30,8 +46,35 @@ export class OrdersRepository {
   create(
     input: ICreateOrderRecord,
     metadata: EventMetadata,
-  ): Promise<OrderEntity> {
+    idempotency: IOrderIdempotencyInput,
+  ): Promise<ICreateOrderResult> {
     return this.dataSource.transaction(async (manager) => {
+      const claimed: Array<{ user_id: string }> = await manager.query(
+        `INSERT INTO order_idempotency (user_id, idempotency_key, request_hash)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (user_id, idempotency_key) DO NOTHING
+         RETURNING user_id`,
+        [input.userId, idempotency.key, idempotency.requestHash],
+      );
+
+      if (claimed.length === 0) {
+        const existing: IdempotencyRecord[] = await manager.query(
+          `SELECT request_hash, response
+           FROM order_idempotency
+           WHERE user_id = $1 AND idempotency_key = $2`,
+          [input.userId, idempotency.key],
+        );
+        if (!existing[0] || existing[0].response == null) {
+          throw new Error('Idempotency record was not available after conflict');
+        }
+
+        return {
+          created: false,
+          requestHash: existing[0].request_hash.trim(),
+          response: this.decodeOrderResponse(existing[0].response),
+        };
+      }
+
       const order = manager.create(OrderEntity, {
         userId: input.userId,
         status: input.status,
@@ -56,8 +99,68 @@ export class OrdersRepository {
         amountMinor: saved.totalMinor,
       };
       await appendOutboxEvent(manager, EVENT_NAMES.ORDER_PLACED, payload);
-      return saved;
+
+      const response = this.toResponse(saved);
+      await manager.query(
+        `UPDATE order_idempotency
+         SET order_id = $3, response = $4::jsonb
+         WHERE user_id = $1 AND idempotency_key = $2`,
+        [input.userId, idempotency.key, saved.id, JSON.stringify(response)],
+      );
+
+      return {
+        created: true,
+        requestHash: idempotency.requestHash,
+        response,
+      };
     });
+  }
+
+  async findIdempotency(
+    userId: string,
+    key: string,
+  ): Promise<Pick<IdempotencyRecord, 'request_hash' | 'response'> | null> {
+    const records: IdempotencyRecord[] = await this.dataSource.query(
+      `SELECT request_hash, response
+       FROM order_idempotency
+       WHERE user_id = $1 AND idempotency_key = $2`,
+      [userId, key],
+    );
+    const record = records[0];
+    if (!record || record.response == null) return null;
+
+    return {
+      request_hash: record.request_hash.trim(),
+      response: this.decodeOrderResponse(record.response),
+    };
+  }
+
+  private decodeOrderResponse(value: unknown): OrderResponse {
+    const parsed =
+      typeof value === 'string'
+        ? (JSON.parse(value) as Omit<OrderResponse, 'createdAt'> & {
+            createdAt: string;
+          })
+        : (value as Omit<OrderResponse, 'createdAt'> & {
+            createdAt: string;
+          });
+    return { ...parsed, createdAt: new Date(parsed.createdAt) };
+  }
+
+  private toResponse(order: OrderEntity): OrderResponse {
+    return {
+      id: order.id,
+      userId: order.userId,
+      status: order.status,
+      totalMinor: order.totalMinor,
+      createdAt: order.createdAt,
+      items: order.items.map((item) => ({
+        productId: item.productId,
+        quantity: item.quantity,
+        unitPriceMinor: item.unitPriceMinor,
+        lineTotalMinor: item.lineTotalMinor,
+      })),
+    };
   }
 
   async findById(orderId: string): Promise<OrderEntity | null> {

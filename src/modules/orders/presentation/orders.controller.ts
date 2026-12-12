@@ -1,6 +1,10 @@
 import {
   Body,
   Controller,
+  Get,
+  Headers,
+  Param,
+  ParseUUIDPipe,
   Post,
   UsePipes,
   ValidationPipe,
@@ -11,7 +15,10 @@ import { OrdersService } from '../application/orders.service.js';
 import {
   ApiBadRequestResponse,
   ApiCreatedResponse,
+  ApiConflictResponse,
+  ApiHeader,
   ApiNotFoundResponse,
+  ApiOkResponse,
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
@@ -30,6 +37,11 @@ export class OrdersController {
 
   @Post()
   @ApiOperation({ summary: 'Create an order' })
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: true,
+    description: 'Unique key for safely retrying this order creation request.',
+  })
   @ApiCreatedResponse({
     description:
       'The created order, including catalog prices captured at creation.',
@@ -37,12 +49,27 @@ export class OrdersController {
   })
   @ApiBadRequestResponse({
     description:
-      'The request failed validation or the calculated order amount is unsupported.',
+      'The request failed validation, the idempotency key is missing, or the calculated amount is unsupported.',
+  })
+  @ApiConflictResponse({
+    description:
+      'The idempotency key was already used with a different request.',
   })
   @ApiNotFoundResponse({
     description: 'One or more requested products do not exist.',
   })
-  create(@Body() input: CreateOrderDto) {
-    return this.orders.createOrder(input);
+  create(
+    @Body() input: CreateOrderDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
+  ) {
+    return this.orders.createOrder(input, idempotencyKey);
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: 'Get an order by ID' })
+  @ApiOkResponse({ type: OrderResponseDto })
+  @ApiNotFoundResponse({ description: 'The order was not found.' })
+  findOne(@Param('id', new ParseUUIDPipe()) orderId: string) {
+    return this.orders.getOrder(orderId);
   }
 }

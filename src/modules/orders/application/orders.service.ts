@@ -1,36 +1,22 @@
 import {
   BadRequestException,
+  ConflictException,
   Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { EVENT_NAMES } from '../../../shared/events/event-names.js';
 import { EventBusService } from '../../../shared/events/event-bus.service.js';
 import type { CreateOrderDto } from './dto/create-order.dto.js';
 import { OrderStatus } from '../domain/order.js';
 import { OrdersRepository } from '../infrastructure/orders.repository.js';
 import type { OrderEntity } from '../infrastructure/order.entity.js';
+import type { OrderResponse } from '../order-response.js';
 import { PRODUCT_PRICING_PORT } from './ports/product-pricing.port.js';
 import type { ProductPricingPort } from './ports/product-pricing.port.js';
 
 const MAX_POSTGRES_INTEGER = 2_147_483_647; // Maximum value for a 32-bit signed integer, which is the maximum value for a PostgreSQL integer column
-
-interface ICreateOrderItemData {
-  productId: string;
-  quantity: number;
-  unitPriceMinor: number;
-  lineTotalMinor: number;
-}
-
-export interface OrderResponse {
-  id: string;
-  userId: string;
-  status: OrderStatus;
-  totalMinor: number;
-  createdAt: Date;
-  items: ICreateOrderItemData[];
-}
 
 @Injectable()
 export class OrdersService {
@@ -41,7 +27,31 @@ export class OrdersService {
     private readonly pricing: ProductPricingPort,
   ) {}
 
-  async createOrder(input: CreateOrderDto): Promise<OrderResponse> {
+  async createOrder(
+    input: CreateOrderDto,
+    idempotencyKey?: string,
+  ): Promise<OrderResponse> {
+    const key = idempotencyKey?.trim();
+
+    if (!key) {
+      throw new BadRequestException('Idempotency key is required');
+    }
+    if (key.length > 255)
+      throw new BadRequestException(
+        'Idempotency key must be 255 characters or less',
+      );
+
+    const requestHash = this.hashCreateOrderRequest(input);
+    const existing = await this.orders.findIdempotency(input.userId, key);
+    if (existing) {
+      if (existing.request_hash !== requestHash) {
+        throw new ConflictException(
+          'Idempotency-Key was already used with a different request',
+        );
+      }
+      return existing.response as OrderResponse;
+    }
+
     const unitPrices = await this.pricing.getUnitPrices(
       input.items.map(({ productId }) => productId),
     );
@@ -84,7 +94,7 @@ export class OrdersService {
       eventId: randomUUID(),
       occurredAt: new Date().toISOString(),
     };
-    const order = await this.orders.create(
+    const result = await this.orders.create(
       {
         userId: input.userId,
         status: OrderStatus.PENDING,
@@ -92,25 +102,22 @@ export class OrdersService {
         items,
       },
       placedEvent,
+      { key, requestHash },
     );
-
-    await this.eventBus.emit(EVENT_NAMES.ORDER_PLACED, {
-      ...placedEvent,
-      orderId: order.id,
-      userId: order.userId,
-      items: order.items.map(({ productId, quantity }) => ({
-        productId,
-        quantity,
-      })),
-      amountMinor: order.totalMinor,
-    });
-
-    const updatedOrder = await this.orders.findById(order.id);
-    if (!updatedOrder) {
-      throw new Error(`Created order ${order.id} could not be reloaded`);
+    if (!result.created && result.requestHash !== requestHash) {
+      throw new ConflictException(
+        'Idempotency-Key was already used with a different request',
+      );
     }
+    return result.response;
+  }
 
-    return this.toResponse(updatedOrder);
+  async getOrder(orderId: string): Promise<OrderResponse> {
+    const order = await this.orders.findById(orderId);
+    if (!order) {
+      throw new NotFoundException(`Order ${orderId} was not found`);
+    }
+    return this.toResponse(order);
   }
 
   async handleInventoryReserved(orderId: string): Promise<void> {
@@ -186,5 +193,23 @@ export class OrdersService {
         lineTotalMinor: item.lineTotalMinor,
       })),
     };
+  }
+
+  private hashCreateOrderRequest(input: CreateOrderDto): string {
+    const normalized = {
+      userId: input.userId,
+      items: input.items
+        .map(({ productId, quantity }) => ({ productId, quantity }))
+        .sort(
+          (left, right) =>
+            (left.productId < right.productId
+              ? -1
+              : left.productId > right.productId
+                ? 1
+                : 0) ||
+            left.quantity - right.quantity,
+        ),
+    };
+    return createHash('sha256').update(JSON.stringify(normalized)).digest('hex');
   }
 }
