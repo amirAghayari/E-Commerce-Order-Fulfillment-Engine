@@ -1,6 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
-import type { StockReservationItem } from '../domain/stock-reservation.js';
+import type {
+  ReserveStockResult,
+  StockReservationItem,
+} from '../domain/stock-reservation.js';
 import { InsufficientStockError } from '../domain/insufficient-stock.error.js';
 import { ProductNotFoundError } from '../domain/product-not-found.error.js';
 import { appendOutboxEvent } from '../../../shared/events/outbox-event.store.js';
@@ -10,24 +13,50 @@ import type {
   InventoryReleasedPayload,
   InventoryReservedPayload,
 } from '../../../shared/events/event-payloads.js';
+import { IdempotencyService } from '../../../shared/idempotency/idempotency.service.js';
 
 interface StoredReservation {
   productId: string;
   quantity: number;
 }
 
+interface StoredReservationState {
+  status: 'HELD' | 'RELEASED' | 'COMMITTED';
+}
+
+const RESERVE_HANDLER = 'catalog.inventory.reserve';
+
 @Injectable()
 export class StockReservationRepository {
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly idempotency: IdempotencyService,
+  ) {}
 
   //  this method is used to reserve stock for a given order. It takes an orderId and an array of StockReservationItem objects, which contain the productId and quantity to be reserved..
   async reserve(
     orderId: string,
     items: readonly StockReservationItem[],
     metadata: EventMetadata,
-  ): Promise<'reserved' | 'already-reserved' | 'different-reservation'> {
+  ): Promise<ReserveStockResult> {
     return this.dataSource.transaction(async (manager) => {
       await this.lockOrder(manager, orderId);
+
+      const state = await this.findState(manager, orderId);
+      if (state === 'RELEASED' || state === 'COMMITTED') {
+        // Release is terminal: an order.placed replay must never lock stock
+        // again for an order that has already been expired or cancelled.
+        return 'released';
+      }
+
+      // The claim and the reservation share a transaction, so a replayed
+      // order.placed event cannot reserve stock a second time.
+      const claimed = await this.idempotency.claim(
+        manager,
+        metadata.eventId,
+        RESERVE_HANDLER,
+      );
+
       const existing: StoredReservation[] = await manager.query(
         'SELECT product_id AS "productId", quantity FROM stock_reservations WHERE order_id = $1',
         [orderId],
@@ -42,9 +71,20 @@ export class StockReservationRepository {
             ({ productId, quantity }) => byProduct.get(productId) === quantity,
           );
         if (!matches) return 'different-reservation';
-        await this.appendReserved(manager, orderId, metadata);
+        if (claimed) {
+          await this.ensureHeld(manager, orderId);
+          await this.appendReserved(manager, orderId, metadata);
+        }
         return 'already-reserved';
       }
+
+      if (!claimed) {
+        // The event was already processed and left no reservation. Treat the
+        // order as settled instead of locking stock again.
+        return 'already-reserved';
+      }
+
+      await this.ensureHeld(manager, orderId);
       for (const item of items) {
         const updated = await this.queryReturningRows<{ id: string }>(
           manager,
@@ -74,12 +114,21 @@ export class StockReservationRepository {
   async release(orderId: string, metadata: EventMetadata): Promise<boolean> {
     return this.dataSource.transaction(async (manager) => {
       await this.lockOrder(manager, orderId);
+
+      const state = await this.findState(manager, orderId);
+      if (state === 'RELEASED' || state === 'COMMITTED') return false;
+
       const reservations = await this.queryReturningRows<StoredReservation>(
         manager,
         'DELETE FROM stock_reservations WHERE order_id = $1 RETURNING product_id AS "productId", quantity',
         [orderId],
       );
-      if (reservations.length === 0) return false;
+      if (reservations.length === 0) {
+        // Record the terminal release even when no reservation exists yet, so
+        // a delayed or replayed order.placed cannot reserve stock afterwards.
+        await this.markReleased(manager, orderId);
+        return false;
+      }
 
       reservations.sort((a, b) => a.productId.localeCompare(b.productId));
       for (const reservation of reservations) {
@@ -94,6 +143,7 @@ export class StockReservationRepository {
           );
       }
 
+      await this.markReleased(manager, orderId);
       const event: InventoryReleasedPayload = {
         ...metadata,
         orderId,
@@ -101,6 +151,42 @@ export class StockReservationRepository {
       await appendOutboxEvent(manager, EVENT_NAMES.INVENTORY_RELEASED, event);
       return true;
     });
+  }
+
+  private async findState(
+    manager: EntityManager,
+    orderId: string,
+  ): Promise<StoredReservationState['status'] | null> {
+    const rows: StoredReservationState[] = await manager.query(
+      'SELECT status FROM stock_reservation_states WHERE order_id = $1',
+      [orderId],
+    );
+    return rows[0]?.status ?? null;
+  }
+
+  private async ensureHeld(
+    manager: EntityManager,
+    orderId: string,
+  ): Promise<void> {
+    await manager.query(
+      `INSERT INTO stock_reservation_states (order_id, status)
+       VALUES ($1, 'HELD')
+       ON CONFLICT (order_id) DO NOTHING`,
+      [orderId],
+    );
+  }
+
+  private async markReleased(
+    manager: EntityManager,
+    orderId: string,
+  ): Promise<void> {
+    await manager.query(
+      `INSERT INTO stock_reservation_states (order_id, status)
+       VALUES ($1, 'RELEASED')
+       ON CONFLICT (order_id) DO UPDATE
+       SET status = 'RELEASED', updated_at = now()`,
+      [orderId],
+    );
   }
 
   private appendReserved(

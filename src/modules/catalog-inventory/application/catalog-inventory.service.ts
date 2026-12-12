@@ -6,7 +6,10 @@ import {
 } from '@nestjs/common';
 import { CreateProductDto } from './dto/create-product.dto.js';
 import { UpdateProductDto } from './dto/update-product.dto.js';
-import type { StockReservationItem } from '../domain/stock-reservation.js';
+import type {
+  ReserveStockResult,
+  StockReservationItem,
+} from '../domain/stock-reservation.js';
 import type { EventMetadata } from '../../../shared/events/event-payloads.js';
 import { Product } from '../infrastructure/product.entity.js';
 import { ProductRepository } from '../infrastructure/product.repository.js';
@@ -64,7 +67,7 @@ export class CatalogInventoryService {
     orderId: string,
     items: readonly StockReservationItem[],
     metadata: EventMetadata,
-  ): Promise<void> {
+  ): Promise<ReserveStockResult> {
     this.validateOrderId(orderId);
     const result = await this.reservations.reserve(
       orderId,
@@ -76,6 +79,7 @@ export class CatalogInventoryService {
         `Order ${orderId} already has a different stock reservation`,
       );
     }
+    return result;
   }
 
   async releaseStock(

@@ -9,6 +9,7 @@ import type {
 } from '../../../shared/events/event-payloads.js';
 import { InsufficientStockError } from '../domain/insufficient-stock.error.js';
 import { ProductNotFoundError } from '../domain/product-not-found.error.js';
+import type { ReserveStockResult } from '../domain/stock-reservation.js';
 import { CatalogInventoryService } from '../application/catalog-inventory.service.js';
 
 @Injectable()
@@ -20,15 +21,15 @@ export class CatalogInventoryListener {
 
   @OnEvent(EVENT_NAMES.ORDER_PLACED, { suppressErrors: false })
   async handleOrderPlaced(event: OrderPlacedPayload): Promise<void> {
-    const reservedEvent = {
-      eventId: `${event.eventId}:inventory.reserved`,
-      occurredAt: event.occurredAt,
-    };
+    let result: ReserveStockResult;
     try {
-      await this.catalogInventory.reserveStock(
+      result = await this.catalogInventory.reserveStock(
         event.orderId,
         event.items,
-        reservedEvent,
+        {
+          eventId: event.eventId,
+          occurredAt: event.occurredAt,
+        },
       );
     } catch (error) {
       if (
@@ -42,8 +43,11 @@ export class CatalogInventoryListener {
       throw error;
     }
 
+    if (result === 'released') return;
+
     await this.eventBus.emit(EVENT_NAMES.INVENTORY_RESERVED, {
-      ...reservedEvent,
+      eventId: `${event.eventId}:inventory.reserved`,
+      occurredAt: event.occurredAt,
       orderId: event.orderId,
     });
   }

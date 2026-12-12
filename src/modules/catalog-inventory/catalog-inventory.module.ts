@@ -8,9 +8,14 @@ import { StockReservationRepository } from './infrastructure/stock-reservation.r
 import { CatalogPricingListener } from './listeners/catalog-pricing.listener.js';
 import { CatalogInventoryListener } from './listeners/catalog-inventory.listener.js';
 import { EventsModule } from '../../shared/events/events.module.js';
+import { IdempotencyModule } from '../../shared/idempotency/idempotency.module.js';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Product]), EventsModule],
+  imports: [
+    TypeOrmModule.forFeature([Product]),
+    EventsModule,
+    IdempotencyModule,
+  ],
   controllers: [CatalogInventoryController],
   providers: [
     CatalogInventoryService,
