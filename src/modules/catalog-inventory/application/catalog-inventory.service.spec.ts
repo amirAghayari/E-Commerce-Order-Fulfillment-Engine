@@ -8,6 +8,9 @@ import { StockReservationRepository } from '../infrastructure/stock-reservation.
 import { InsufficientStockError } from '../domain/insufficient-stock.error.js';
 import { CreateOrders1764980000000 } from '../../../shared/database/migrations/1764980000000-CreateOrders.js';
 import { HardenOrderProcessing1765020000000 } from '../../../shared/database/migrations/1765020000000-HardenOrderProcessing.js';
+import { CreateProcessedEvents1764960000000 } from '../../../shared/database/migrations/1764960000000-CreateProcessedEvents.js';
+import { HardenFulfillmentConcurrency1765040000000 } from '../../../shared/database/migrations/1765040000000-HardenFulfillmentConcurrency.js';
+import { IdempotencyService } from '../../../shared/idempotency/idempotency.service.js';
 
 const databaseUrl = process.env.CATALOG_TEST_DATABASE_URL;
 const describeWithDatabase = databaseUrl ? describe : describe.skip;
@@ -34,9 +37,11 @@ describeWithDatabase('CatalogInventoryService (PostgreSQL)', () => {
       url: databaseUrl,
       entities: [Product],
       migrations: [
+        CreateProcessedEvents1764960000000,
         CreateCatalogInventory1764970000000,
         CreateOrders1764980000000,
         HardenOrderProcessing1765020000000,
+        HardenFulfillmentConcurrency1765040000000,
       ],
       extra: { options: `-c search_path=${schemaName}` },
       synchronize: false,
@@ -47,7 +52,10 @@ describeWithDatabase('CatalogInventoryService (PostgreSQL)', () => {
 
     service = new CatalogInventoryService(
       new ProductRepository(dataSource.getRepository(Product)),
-      new StockReservationRepository(dataSource),
+      new StockReservationRepository(
+        dataSource,
+        new IdempotencyService(dataSource),
+      ),
     );
   });
 
@@ -150,6 +158,59 @@ describeWithDatabase('CatalogInventoryService (PostgreSQL)', () => {
       .getRepository(Product)
       .findOneByOrFail({ id: product.id });
 
+    expect(currentProduct.availableStock).toBe(10);
+    expect(currentProduct.reservedStock).toBe(0);
+  });
+
+  it('does not reserve stock again when order.placed is replayed after release', async () => {
+    const items = [{ productId: product.id, quantity: 3 }];
+    const placed = {
+      eventId: 'replayed-placement',
+      occurredAt: new Date().toISOString(),
+    };
+
+    await service.reserveStock('replayed-order', items, placed);
+    await service.releaseStock('replayed-order', {
+      eventId: 'expiry-event',
+      occurredAt: new Date().toISOString(),
+    });
+
+    const replay = await service.reserveStock('replayed-order', items, placed);
+
+    const currentProduct = await dataSource
+      .getRepository(Product)
+      .findOneByOrFail({ id: product.id });
+    const reservations: Array<{ count: number }> = await dataSource.query(
+      'SELECT count(*)::integer AS count FROM stock_reservations WHERE order_id = $1',
+      ['replayed-order'],
+    );
+
+    expect(replay).toBe('released');
+    expect(currentProduct.availableStock).toBe(10);
+    expect(currentProduct.reservedStock).toBe(0);
+    expect(reservations[0]?.count).toBe(0);
+  });
+
+  it('keeps release terminal when it arrives before order.placed', async () => {
+    await service.releaseStock('early-release-order', {
+      eventId: 'early-release',
+      occurredAt: new Date().toISOString(),
+    });
+
+    const result = await service.reserveStock(
+      'early-release-order',
+      [{ productId: product.id, quantity: 2 }],
+      {
+        eventId: 'late-placement',
+        occurredAt: new Date().toISOString(),
+      },
+    );
+
+    const currentProduct = await dataSource
+      .getRepository(Product)
+      .findOneByOrFail({ id: product.id });
+
+    expect(result).toBe('released');
     expect(currentProduct.availableStock).toBe(10);
     expect(currentProduct.reservedStock).toBe(0);
   });

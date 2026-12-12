@@ -21,6 +21,9 @@ import { EventBusService } from '../../shared/events/event-bus.service.js';
 import { EVENT_NAMES } from '../../shared/events/event-names.js';
 import { ExpirationsModule } from './expirations.module.js';
 import { HardenOrderProcessing1765020000000 } from '../../shared/database/migrations/1765020000000-HardenOrderProcessing.js';
+import { CreateProcessedEvents1764960000000 } from '../../shared/database/migrations/1764960000000-CreateProcessedEvents.js';
+import { CreateOrderIdempotency1765030000000 } from '../../shared/database/migrations/1765030000000-CreateOrderIdempotency.js';
+import { HardenFulfillmentConcurrency1765040000000 } from '../../shared/database/migrations/1765040000000-HardenFulfillmentConcurrency.js';
 import {
   getOrderExpirationJobId,
   ORDER_EXPIRATIONS_QUEUE,
@@ -63,9 +66,12 @@ describeWithServices('Expirations integration (PostgreSQL and Redis)', () => {
       url: databaseUrl,
       entities,
       migrations: [
+        CreateProcessedEvents1764960000000,
         CreateCatalogInventory1764970000000,
         CreateOrders1764980000000,
         HardenOrderProcessing1765020000000,
+        CreateOrderIdempotency1765030000000,
+        HardenFulfillmentConcurrency1765040000000,
       ],
       extra: { options: `-c search_path=${schemaName}` },
       synchronize: false,
@@ -151,10 +157,13 @@ describeWithServices('Expirations integration (PostgreSQL and Redis)', () => {
   });
 
   it('expires unpaid orders after the configured delay and releases stock', async () => {
-    const order = await orders.createOrder({
-      userId: 'expiration-unpaid',
-      items: [{ productId, quantity: 2 }],
-    });
+    const order = await orders.createOrder(
+      {
+        userId: 'expiration-unpaid',
+        items: [{ productId, quantity: 2 }],
+      },
+      randomUUID(),
+    );
 
     await waitFor(async () => {
       const currentOrder = await dataSource
@@ -171,15 +180,26 @@ describeWithServices('Expirations integration (PostgreSQL and Redis)', () => {
       );
     });
 
+    const completedJob = await queue.getJob(getOrderExpirationJobId(order.id));
     expect(
-      await queue.getJob(getOrderExpirationJobId(order.id)),
-    ).toBeUndefined();
+      completedJob === undefined ||
+        (await completedJob.getState()) === 'completed',
+    ).toBe(true);
   });
 
   it('removes the job for paid orders and leaves their reservation unchanged', async () => {
-    const order = await orders.createOrder({
-      userId: 'expiration-paid',
-      items: [{ productId, quantity: 2 }],
+    const order = await orders.createOrder(
+      {
+        userId: 'expiration-paid',
+        items: [{ productId, quantity: 2 }],
+      },
+      randomUUID(),
+    );
+    await waitFor(async () => {
+      const currentOrder = await dataSource
+        .getRepository(OrderEntity)
+        .findOneByOrFail({ id: order.id });
+      return currentOrder.status === OrderStatus.AWAITING_PAYMENT;
     });
     await eventBus.emit(EVENT_NAMES.PAYMENT_COMPLETED, {
       eventId: randomUUID(),

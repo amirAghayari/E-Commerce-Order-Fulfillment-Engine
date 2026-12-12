@@ -1,7 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { EventBusService } from '../../../shared/events/event-bus.service.js';
-import { EVENT_NAMES } from '../../../shared/events/event-names.js';
 import { OrdersRepository } from '../infrastructure/orders.repository.js';
 import { PRODUCT_PRICING_PORT } from './ports/product-pricing.port.js';
 import { OrdersService } from './orders.service.js';
@@ -25,7 +24,21 @@ describe('OrdersService', () => {
       ],
     };
     const orderRepository = {
-      create: vi.fn().mockResolvedValue(order),
+      create: vi
+        .fn()
+        .mockImplementation(
+          (
+            _input: unknown,
+            _metadata: unknown,
+            idempotency: { requestHash: string },
+          ) =>
+            Promise.resolve({
+              created: true,
+              requestHash: idempotency.requestHash,
+              response: order,
+            }),
+        ),
+      findIdempotency: vi.fn().mockResolvedValue(null),
       findById: vi.fn().mockResolvedValue(order),
     };
     const eventBus = {
@@ -49,15 +62,18 @@ describe('OrdersService', () => {
 
     try {
       const service = moduleRef.get(OrdersService);
-      const response = await service.createOrder({
-        userId: 'user-1',
-        items: [
-          {
-            productId: '8e3f151d-5484-4eb9-b5a3-4f82bb50dc01',
-            quantity: 2,
-          },
-        ],
-      });
+      const response = await service.createOrder(
+        {
+          userId: 'user-1',
+          items: [
+            {
+              productId: '8e3f151d-5484-4eb9-b5a3-4f82bb50dc01',
+              quantity: 2,
+            },
+          ],
+        },
+        'idempotency-key-1',
+      );
 
       expect(orderRepository.create).toHaveBeenCalledOnce();
       expect(orderRepository.create).toHaveBeenCalledWith(
@@ -77,24 +93,15 @@ describe('OrdersService', () => {
           eventId: expect.any(String),
           occurredAt: expect.any(String),
         }),
+        {
+          key: 'idempotency-key-1',
+          requestHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+        },
       );
       expect(pricing.getUnitPrices).toHaveBeenCalledWith([
         '8e3f151d-5484-4eb9-b5a3-4f82bb50dc01',
       ]);
-      expect(eventBus.emit).toHaveBeenCalledWith(
-        EVENT_NAMES.ORDER_PLACED,
-        expect.objectContaining({
-          orderId: 'order-1',
-          userId: 'user-1',
-          amountMinor: 2500,
-          items: [
-            {
-              productId: '8e3f151d-5484-4eb9-b5a3-4f82bb50dc01',
-              quantity: 2,
-            },
-          ],
-        }),
-      );
+      expect(eventBus.emit).not.toHaveBeenCalled();
       expect(response.totalMinor).toBe(2500);
     } finally {
       await moduleRef.close();
@@ -102,7 +109,10 @@ describe('OrdersService', () => {
   });
 
   it('rejects totals outside the supported database range before persistence', async () => {
-    const orderRepository = { create: vi.fn() };
+    const orderRepository = {
+      create: vi.fn(),
+      findIdempotency: vi.fn().mockResolvedValue(null),
+    };
     const eventBus = { emit: vi.fn() };
     const pricing = {
       getUnitPrices: vi
@@ -124,15 +134,18 @@ describe('OrdersService', () => {
       const service = moduleRef.get(OrdersService);
 
       await expect(
-        service.createOrder({
-          userId: 'user-1',
-          items: [
-            {
-              productId: '8e3f151d-5484-4eb9-b5a3-4f82bb50dc01',
-              quantity: 2,
-            },
-          ],
-        }),
+        service.createOrder(
+          {
+            userId: 'user-1',
+            items: [
+              {
+                productId: '8e3f151d-5484-4eb9-b5a3-4f82bb50dc01',
+                quantity: 2,
+              },
+            ],
+          },
+          'idempotency-key-2',
+        ),
       ).rejects.toBeInstanceOf(BadRequestException);
       expect(orderRepository.create).not.toHaveBeenCalled();
       expect(eventBus.emit).not.toHaveBeenCalled();

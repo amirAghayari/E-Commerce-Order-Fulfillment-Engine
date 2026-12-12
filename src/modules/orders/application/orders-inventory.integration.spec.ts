@@ -16,6 +16,9 @@ import { OrderEntity } from '../infrastructure/order.entity.js';
 import { OrderItemEntity } from '../infrastructure/order-item.entity.js';
 import { OrderExpirationProcessor } from '../../expirations/processors/order-expiration.processor.js';
 import { HardenOrderProcessing1765020000000 } from '../../../shared/database/migrations/1765020000000-HardenOrderProcessing.js';
+import { CreateProcessedEvents1764960000000 } from '../../../shared/database/migrations/1764960000000-CreateProcessedEvents.js';
+import { CreateOrderIdempotency1765030000000 } from '../../../shared/database/migrations/1765030000000-CreateOrderIdempotency.js';
+import { HardenFulfillmentConcurrency1765040000000 } from '../../../shared/database/migrations/1765040000000-HardenFulfillmentConcurrency.js';
 
 const databaseUrl = process.env.CATALOG_TEST_DATABASE_URL;
 const describeWithDatabase = databaseUrl ? describe : describe.skip;
@@ -50,9 +53,12 @@ describeWithDatabase(
         url: databaseUrl,
         entities: [Product, OrderEntity, OrderItemEntity],
         migrations: [
+          CreateProcessedEvents1764960000000,
           CreateCatalogInventory1764970000000,
           CreateOrders1764980000000,
           HardenOrderProcessing1765020000000,
+          CreateOrderIdempotency1765030000000,
+          HardenFulfillmentConcurrency1765040000000,
         ],
         extra: { options: `-c search_path=${schemaName}` },
         synchronize: false,
@@ -128,11 +134,18 @@ describeWithDatabase(
     });
 
     it('moves an order with available stock to AWAITING_PAYMENT', async () => {
-      const order = await orders.createOrder({
-        userId: 'user-1',
-        items: [{ productId: productWithStock, quantity: 2 }],
-      });
+      const order = await orders.createOrder(
+        {
+          userId: 'user-1',
+          items: [{ productId: productWithStock, quantity: 2 }],
+        },
+        randomUUID(),
+      );
 
+      const storedOrder = await waitForOrderStatus(
+        order.id,
+        OrderStatus.AWAITING_PAYMENT,
+      );
       const product = await dataSource
         .getRepository(Product)
         .findOneByOrFail({ id: productWithStock });
@@ -141,21 +154,28 @@ describeWithDatabase(
         [order.id],
       );
 
-      expect(order.status).toBe(OrderStatus.AWAITING_PAYMENT);
+      expect(storedOrder.status).toBe(OrderStatus.AWAITING_PAYMENT);
       expect(product.availableStock).toBe(3);
       expect(product.reservedStock).toBe(2);
       expect(reservations).toEqual([{ quantity: 2 }]);
     });
 
     it('moves an order with insufficient stock to FAILED without partial reservation', async () => {
-      const order = await orders.createOrder({
-        userId: 'user-1',
-        items: [
-          { productId: productWithStock, quantity: 2 },
-          { productId: productWithoutStock, quantity: 1 },
-        ],
-      });
+      const order = await orders.createOrder(
+        {
+          userId: 'user-1',
+          items: [
+            { productId: productWithStock, quantity: 2 },
+            { productId: productWithoutStock, quantity: 1 },
+          ],
+        },
+        randomUUID(),
+      );
 
+      const storedOrder = await waitForOrderStatus(
+        order.id,
+        OrderStatus.FAILED,
+      );
       const product = await dataSource
         .getRepository(Product)
         .findOneByOrFail({ id: productWithStock });
@@ -164,17 +184,21 @@ describeWithDatabase(
         [order.id],
       );
 
-      expect(order.status).toBe(OrderStatus.FAILED);
+      expect(storedOrder.status).toBe(OrderStatus.FAILED);
       expect(product.availableStock).toBe(5);
       expect(product.reservedStock).toBe(0);
       expect(reservations[0]?.count).toBe(0);
     });
 
     it('releases reserved stock and publishes inventory.released on order expiry', async () => {
-      const order = await orders.createOrder({
-        userId: 'user-1',
-        items: [{ productId: productWithStock, quantity: 2 }],
-      });
+      const order = await orders.createOrder(
+        {
+          userId: 'user-1',
+          items: [{ productId: productWithStock, quantity: 2 }],
+        },
+        randomUUID(),
+      );
+      await waitForOrderStatus(order.id, OrderStatus.AWAITING_PAYMENT);
 
       const emitter = moduleRef.get(EventEmitter2);
       const released = vi.fn();
@@ -207,10 +231,14 @@ describeWithDatabase(
     it('expires unpaid orders and releases stock, but leaves paid orders alone', async () => {
       const eventBus = moduleRef.get(EventBusService);
       const processor = new OrderExpirationProcessor(eventBus);
-      const unpaidOrder = await orders.createOrder({
-        userId: 'user-unpaid',
-        items: [{ productId: productWithStock, quantity: 2 }],
-      });
+      const unpaidOrder = await orders.createOrder(
+        {
+          userId: 'user-unpaid',
+          items: [{ productId: productWithStock, quantity: 2 }],
+        },
+        randomUUID(),
+      );
+      await waitForOrderStatus(unpaidOrder.id, OrderStatus.AWAITING_PAYMENT);
 
       await processor.expireOrder(unpaidOrder.id);
 
@@ -224,10 +252,14 @@ describeWithDatabase(
       expect(product.availableStock).toBe(5);
       expect(product.reservedStock).toBe(0);
 
-      const paidOrder = await orders.createOrder({
-        userId: 'user-paid',
-        items: [{ productId: productWithStock, quantity: 1 }],
-      });
+      const paidOrder = await orders.createOrder(
+        {
+          userId: 'user-paid',
+          items: [{ productId: productWithStock, quantity: 1 }],
+        },
+        randomUUID(),
+      );
+      await waitForOrderStatus(paidOrder.id, OrderStatus.AWAITING_PAYMENT);
       await eventBus.emit(EVENT_NAMES.PAYMENT_COMPLETED, {
         eventId: randomUUID(),
         occurredAt: new Date().toISOString(),
@@ -248,5 +280,24 @@ describeWithDatabase(
       expect(product.availableStock).toBe(4);
       expect(product.reservedStock).toBe(1);
     });
+
+    async function waitForOrderStatus(
+      orderId: string,
+      status: OrderStatus,
+      timeoutMs = 5000,
+    ): Promise<OrderEntity> {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        const current = await dataSource
+          .getRepository(OrderEntity)
+          .findOneByOrFail({ id: orderId });
+        if (current.status === status) return current;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+
+      throw new Error(
+        `Order ${orderId} did not reach ${status} within ${timeoutMs}ms`,
+      );
+    }
   },
 );

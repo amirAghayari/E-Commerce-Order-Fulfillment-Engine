@@ -20,6 +20,7 @@ import { EngagementService } from '../../engagement/application/engagement.servi
 import { EngagementNotificationEntity } from '../../engagement/infrastructure/engagement-notification.entity.js';
 import { LoyaltyPointEntity } from '../../engagement/infrastructure/loyalty-point.entity.js';
 import { HardenOrderProcessing1765020000000 } from '../../../shared/database/migrations/1765020000000-HardenOrderProcessing.js';
+import { HardenFulfillmentConcurrency1765040000000 } from '../../../shared/database/migrations/1765040000000-HardenFulfillmentConcurrency.js';
 
 const databaseUrl = process.env.CATALOG_TEST_DATABASE_URL;
 const describeWithDatabase = databaseUrl ? describe : describe.skip;
@@ -60,6 +61,7 @@ describeWithDatabase('Shipping integration (PostgreSQL)', () => {
         CreateShipments1765000000000,
         CreateEngagementRecords1765010000000,
         HardenOrderProcessing1765020000000,
+        HardenFulfillmentConcurrency1765040000000,
       ],
       extra: { options: `-c search_path=${schemaName}` },
       synchronize: false,

@@ -1,3 +1,4 @@
+import { ConflictException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Test, TestingModule } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
@@ -16,7 +17,9 @@ import { WalletTransactionEntity } from '../infrastructure/wallet-transaction.en
 import { PaymentsWalletModule } from '../payments-wallet.module.js';
 import { PaymentsWalletService } from './payments-wallet.service.js';
 import { HardenOrderProcessing1765020000000 } from '../../../shared/database/migrations/1765020000000-HardenOrderProcessing.js';
+import { HardenFulfillmentConcurrency1765040000000 } from '../../../shared/database/migrations/1765040000000-HardenFulfillmentConcurrency.js';
 import { EVENT_NAMES } from '../../../shared/events/event-names.js';
+import { WalletPaymentsRepository } from '../infrastructure/wallet-payments.repository.js';
 
 const databaseUrl = process.env.CATALOG_TEST_DATABASE_URL;
 const describeWithDatabase = databaseUrl ? describe : describe.skip;
@@ -26,6 +29,7 @@ describeWithDatabase('PaymentsWallet integration (PostgreSQL)', () => {
   let dataSource: DataSource;
   let schemaName: string;
   let payments: PaymentsWalletService;
+  let paymentsRepository: WalletPaymentsRepository;
   let eventBus: EventBusService;
 
   const userId = 'payment-test-user';
@@ -59,6 +63,7 @@ describeWithDatabase('PaymentsWallet integration (PostgreSQL)', () => {
         CreateOrders1764980000000,
         CreatePaymentsWallet1764990000000,
         HardenOrderProcessing1765020000000,
+        HardenFulfillmentConcurrency1765040000000,
       ],
       extra: { options: `-c search_path=${schemaName}` },
       synchronize: false,
@@ -90,6 +95,7 @@ describeWithDatabase('PaymentsWallet integration (PostgreSQL)', () => {
 
     dataSource = moduleRef.get(DataSource);
     payments = moduleRef.get(PaymentsWalletService);
+    paymentsRepository = moduleRef.get(WalletPaymentsRepository);
     eventBus = moduleRef.get(EventBusService);
   });
 
@@ -224,10 +230,18 @@ describeWithDatabase('PaymentsWallet integration (PostgreSQL)', () => {
     const payment = await dataSource
       .getRepository(PaymentEntity)
       .findOneByOrFail({ orderId: order.id });
+    const refundEvents: Array<{ count: number }> = await dataSource.query(
+      `SELECT count(*)::integer AS count
+       FROM outbox_events
+       WHERE event_name = 'payment.refunded'
+         AND payload->>'orderId' = $1`,
+      [order.id],
+    );
 
     expect(wallet.balanceMinor).toBe(5000);
     expect(refundRows[0]?.count).toBe(1);
     expect(payment.status).toBe('REFUNDED');
+    expect(refundEvents[0]?.count).toBe(1);
   });
 
   it('serializes competing payment and expiration so only one can win', async () => {
@@ -289,6 +303,7 @@ describeWithDatabase('PaymentsWallet integration (PostgreSQL)', () => {
         requestId: claimRequestId,
         occurredAt: new Date().toISOString(),
         orderId: order.id,
+        paymentEventId: randomUUID(),
       },
     );
     expect(claim.claimed).toBe(true);
@@ -317,5 +332,99 @@ describeWithDatabase('PaymentsWallet integration (PostgreSQL)', () => {
     expect(recovery.expiredEvent?.orderId).toBe(order.id);
     expect(finalOrder.status).toBe(OrderStatus.EXPIRED);
     expect(wallet.balanceMinor).toBe(5000);
+  });
+
+  it('only lets the payment request that owns an active claim reuse it', async () => {
+    const order = await createAwaitingPaymentOrder(2500);
+    const firstPaymentEventId = randomUUID();
+    const firstRequestId = randomUUID();
+
+    const first = await eventBus.request(
+      EVENT_NAMES.ORDER_PAYMENT_CLAIM_REQUESTED,
+      {
+        eventId: firstRequestId,
+        requestId: firstRequestId,
+        occurredAt: new Date().toISOString(),
+        orderId: order.id,
+        paymentEventId: firstPaymentEventId,
+      },
+    );
+    const competingRequestId = randomUUID();
+    const competing = await eventBus.request(
+      EVENT_NAMES.ORDER_PAYMENT_CLAIM_REQUESTED,
+      {
+        eventId: competingRequestId,
+        requestId: competingRequestId,
+        occurredAt: new Date().toISOString(),
+        orderId: order.id,
+        paymentEventId: randomUUID(),
+      },
+    );
+    const retryRequestId = randomUUID();
+    const retry = await eventBus.request(
+      EVENT_NAMES.ORDER_PAYMENT_CLAIM_REQUESTED,
+      {
+        eventId: retryRequestId,
+        requestId: retryRequestId,
+        occurredAt: new Date().toISOString(),
+        orderId: order.id,
+        paymentEventId: firstPaymentEventId,
+      },
+    );
+
+    expect(first.claimed).toBe(true);
+    expect(first.claimToken).toEqual(expect.any(String));
+    expect(competing.claimed).toBe(false);
+    expect(competing.claimToken).toBeNull();
+    expect(retry.claimed).toBe(true);
+    expect(retry.claimToken).toBe(first.claimToken);
+  });
+
+  it('does not debit when the order left PAYMENT_PROCESSING after the claim', async () => {
+    const order = await createAwaitingPaymentOrder(2500);
+    await payments.fundWallet(userId, randomUUID(), 5000);
+    const paymentEventId = randomUUID();
+    const claimRequestId = randomUUID();
+    const claim = await eventBus.request(
+      EVENT_NAMES.ORDER_PAYMENT_CLAIM_REQUESTED,
+      {
+        eventId: claimRequestId,
+        requestId: claimRequestId,
+        occurredAt: new Date().toISOString(),
+        orderId: order.id,
+        paymentEventId,
+      },
+    );
+    expect(claim.claimed).toBe(true);
+
+    await dataSource.query(
+      `UPDATE orders
+       SET status = 'EXPIRED', payment_processing_until = NULL
+       WHERE id = $1`,
+      [order.id],
+    );
+
+    await expect(
+      paymentsRepository.chargeWallet({
+        eventId: paymentEventId,
+        orderId: order.id,
+        userId,
+        amountMinor: 2500,
+        claimToken: claim.claimToken as string,
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    const wallet = await dataSource
+      .getRepository(WalletEntity)
+      .findOneByOrFail({ userId });
+    const storedPayments = await dataSource
+      .getRepository(PaymentEntity)
+      .findBy({ orderId: order.id });
+    const debitRows: Array<{ count: number }> = await dataSource.query(
+      "SELECT count(*)::integer AS count FROM wallet_transactions WHERE type = 'DEBIT'",
+    );
+    expect(wallet.balanceMinor).toBe(5000);
+    expect(storedPayments).toHaveLength(0);
+    expect(debitRows[0]?.count).toBe(0);
   });
 });

@@ -6,6 +6,8 @@ import { OrdersRepository } from './orders.repository.js';
 import { OrderEntity } from './order.entity.js';
 import { OrderItemEntity } from './order-item.entity.js';
 import { HardenOrderProcessing1765020000000 } from '../../../shared/database/migrations/1765020000000-HardenOrderProcessing.js';
+import { CreateOrderIdempotency1765030000000 } from '../../../shared/database/migrations/1765030000000-CreateOrderIdempotency.js';
+import { HardenFulfillmentConcurrency1765040000000 } from '../../../shared/database/migrations/1765040000000-HardenFulfillmentConcurrency.js';
 
 const databaseUrl = process.env.CATALOG_TEST_DATABASE_URL;
 const describeWithDatabase = databaseUrl ? describe : describe.skip;
@@ -36,6 +38,8 @@ describeWithDatabase('OrdersRepository (PostgreSQL)', () => {
       migrations: [
         CreateOrders1764980000000,
         HardenOrderProcessing1765020000000,
+        CreateOrderIdempotency1765030000000,
+        HardenFulfillmentConcurrency1765040000000,
       ],
       extra: { options: `-c search_path=${schemaName}` },
       synchronize: false,
@@ -67,22 +71,30 @@ describeWithDatabase('OrdersRepository (PostgreSQL)', () => {
 
   it('persists an order and its item snapshot in one transaction', async () => {
     const productId = '8e3f151d-5484-4eb9-b5a3-4f82bb50dc01';
-    const order = await repository.create({
-      userId: 'user-1',
-      status: OrderStatus.PENDING,
-      totalMinor: 2500,
-      items: [
-        {
-          productId,
-          quantity: 2,
-          unitPriceMinor: 1250,
-          lineTotalMinor: 2500,
-        },
-      ],
-    }, {
-      eventId: randomUUID(),
-      occurredAt: new Date().toISOString(),
-    });
+    const result = await repository.create(
+      {
+        userId: 'user-1',
+        status: OrderStatus.PENDING,
+        totalMinor: 2500,
+        items: [
+          {
+            productId,
+            quantity: 2,
+            unitPriceMinor: 1250,
+            lineTotalMinor: 2500,
+          },
+        ],
+      },
+      {
+        eventId: randomUUID(),
+        occurredAt: new Date().toISOString(),
+      },
+      {
+        key: randomUUID(),
+        requestHash: 'a'.repeat(64),
+      },
+    );
+    const order = result.response;
 
     const storedItems: Array<{
       product_id: string;
@@ -104,5 +116,59 @@ describeWithDatabase('OrdersRepository (PostgreSQL)', () => {
         line_total_minor: 2500,
       },
     ]);
+  });
+
+  it('fences a payment claim by payment event and token', async () => {
+    const order = await dataSource.getRepository(OrderEntity).save({
+      userId: 'user-claim',
+      status: OrderStatus.AWAITING_PAYMENT,
+      totalMinor: 2500,
+      items: [],
+    });
+
+    const first = await repository.claimPayment(order.id, 'payment-a');
+    const competing = await repository.claimPayment(order.id, 'payment-b');
+    const retry = await repository.claimPayment(order.id, 'payment-a');
+
+    expect(first.claimed).toBe(true);
+    expect(first.claimToken).toEqual(expect.any(String));
+    expect(competing).toEqual({ claimed: false, claimToken: null });
+    expect(retry).toEqual(first);
+
+    const wrongToken = await dataSource.transaction((manager) =>
+      repository.confirmPaid(manager, order.id, randomUUID()),
+    );
+    expect(wrongToken).toBe(false);
+
+    const confirmed = await dataSource.transaction((manager) =>
+      repository.confirmPaid(manager, order.id, first.claimToken as string),
+    );
+    const paidOrder = await dataSource
+      .getRepository(OrderEntity)
+      .findOneByOrFail({ id: order.id });
+
+    expect(confirmed).toBe(true);
+    expect(paidOrder.status).toBe(OrderStatus.PAID);
+    expect(paidOrder.paymentClaimToken).toBeNull();
+  });
+
+  it('refuses to confirm a claim after the order has left PAYMENT_PROCESSING', async () => {
+    const order = await dataSource.getRepository(OrderEntity).save({
+      userId: 'user-expired-claim',
+      status: OrderStatus.AWAITING_PAYMENT,
+      totalMinor: 2500,
+      items: [],
+    });
+    const claim = await repository.claimPayment(order.id, 'payment-expired');
+
+    await dataSource
+      .getRepository(OrderEntity)
+      .update({ id: order.id }, { status: OrderStatus.EXPIRED });
+
+    const confirmed = await dataSource.transaction((manager) =>
+      repository.confirmPaid(manager, order.id, claim.claimToken as string),
+    );
+
+    expect(confirmed).toBe(false);
   });
 });
