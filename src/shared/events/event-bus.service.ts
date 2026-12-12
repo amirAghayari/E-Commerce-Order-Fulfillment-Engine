@@ -1,8 +1,8 @@
 import {
   Injectable,
   Logger,
+  OnApplicationBootstrap,
   OnModuleDestroy,
-  OnModuleInit,
   Optional,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
@@ -23,7 +23,9 @@ const OUTBOX_MAX_ATTEMPTS = 12;
 const OUTBOX_POLL_INTERVAL_MS = 1000;
 
 @Injectable()
-export class EventBusService implements OnModuleInit, OnModuleDestroy {
+export class EventBusService
+  implements OnApplicationBootstrap, OnModuleDestroy
+{
   private readonly logger = new Logger(EventBusService.name);
   private poller?: NodeJS.Timeout;
 
@@ -32,7 +34,7 @@ export class EventBusService implements OnModuleInit, OnModuleDestroy {
     @Optional() private readonly dataSource?: DataSource,
   ) {}
 
-  onModuleInit(): void {
+  onApplicationBootstrap(): void {
     if (!this.dataSource) return;
     // The poller is used to periodically check for undelivered outbox events and attempt to deliver them. It runs every OUTBOX_POLL_INTERVAL_MS milliseconds, and if an error occurs during the delivery process, it logs the error without crashing the application.
     this.poller = setInterval(() => {
@@ -133,6 +135,7 @@ export class EventBusService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  // Attempts to deliver a single outbox event. It locks the event for processing, emits it, and updates its status based on the outcome. If delivery fails, it applies an exponential backoff strategy for retries and marks the event as dead after a maximum number of attempts.
   private async deliverOutboxEvent(outboxId: string): Promise<void> {
     if (!this.dataSource?.isInitialized) {
       throw new Error('Outbox database connection is unavailable');
@@ -159,7 +162,14 @@ export class EventBusService implements OnModuleInit, OnModuleDestroy {
         ? eventPayload.orderId
         : undefined;
     try {
-      await this.eventEmitter.emitAsync(event.event_name, event.payload);
+      const response = await this.eventEmitter.emitAsync(
+        event.event_name,
+        event.payload,
+      );
+      if (response.length === 0)
+        throw new Error(
+          `No listeners registered for event ${event.event_name}`,
+        );
       await this.dataSource.query(
         `UPDATE outbox_events
          SET delivered_at = now(), locked_until = NULL, last_error = NULL
