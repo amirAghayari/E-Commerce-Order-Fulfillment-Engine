@@ -5,6 +5,7 @@ import { LoyaltyPointEntity } from './loyalty-point.entity.js';
 import { EVENT_NAMES } from '../../../shared/events/event-names.js';
 import type {
   PaymentCompletedPayload,
+  PaymentRefundedPayload,
   OrderExpiredPayload,
   ShipmentDispatchedPayload,
 } from '../../../shared/events/event-payloads.js';
@@ -29,6 +30,21 @@ export class EngagementRepository {
         event.orderId,
         event.userId,
         'Payment received. One loyalty point was awarded.',
+        event.occurredAt,
+      );
+    });
+  }
+
+  recordPaymentRefunded(event: PaymentRefundedPayload): Promise<void> {
+    return this.dataSource.transaction(async (manager) => {
+      await manager.delete(LoyaltyPointEntity, { orderId: event.orderId });
+      await this.recordNotification(
+        manager,
+        event.eventId,
+        EVENT_NAMES.PAYMENT_REFUNDED,
+        event.orderId,
+        event.userId,
+        'Payment refunded. The loyalty point was reversed.',
         event.occurredAt,
       );
     });

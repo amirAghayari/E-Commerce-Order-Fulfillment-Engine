@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type {
   OrderExpiredPayload,
   PaymentCompletedPayload,
+  PaymentRefundedPayload,
   ShipmentDispatchedPayload,
 } from '../../../shared/events/event-payloads.js';
 import { EngagementRepository } from '../infrastructure/engagement.repository.js';
@@ -12,6 +13,10 @@ export class EngagementService {
 
   handlePaymentCompleted(event: PaymentCompletedPayload): Promise<void> {
     return this.engagement.recordPaymentCompleted(event);
+  }
+
+  handlePaymentRefunded(event: PaymentRefundedPayload): Promise<void> {
+    return this.engagement.recordPaymentRefunded(event);
   }
 
   handleOrderExpired(event: OrderExpiredPayload): Promise<void> {
