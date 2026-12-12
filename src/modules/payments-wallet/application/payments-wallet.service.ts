@@ -84,7 +84,7 @@ export class PaymentsWalletService {
         );
       }
 
-      await this.publishPaymentResult(previousPayment);
+      await this.confirmAndPublish(previousPayment);
       return this.toResponse(previousPayment);
     }
 
@@ -121,9 +121,14 @@ export class PaymentsWalletService {
         requestId: claimRequestId,
         occurredAt: new Date().toISOString(),
         orderId: input.orderId,
+        paymentEventId: input.eventId,
       },
     );
-    if (claim.requestId !== claimRequestId || !claim.claimed) {
+    if (
+      claim.requestId !== claimRequestId ||
+      !claim.claimed ||
+      !claim.claimToken
+    ) {
       throw new ConflictException(
         `Order ${input.orderId} is no longer available for payment`,
       );
@@ -134,10 +139,10 @@ export class PaymentsWalletService {
       orderId: order.orderId,
       userId: order.userId,
       amountMinor: order.amountMinor,
-      canPay: true,
+      claimToken: claim.claimToken,
     });
 
-    await this.publishPaymentResult(payment);
+    await this.confirmAndPublish(payment);
     return this.toResponse(payment);
   }
 
@@ -161,6 +166,32 @@ export class PaymentsWalletService {
     if (order.status !== requiredStatus) return;
 
     await this.repository.refundOrder(orderId);
+  }
+
+  private async confirmAndPublish(payment: PaymentEntity): Promise<void> {
+    if (payment.status === PaymentStatus.COMPLETED) {
+      const requestId = randomUUID();
+      const confirmation = await this.eventBus.request(
+        EVENT_NAMES.ORDER_PAYMENT_CONFIRMED,
+        {
+          eventId: requestId,
+          requestId,
+          occurredAt: new Date().toISOString(),
+          orderId: payment.orderId,
+        },
+      );
+      if (confirmation.requestId !== requestId || !confirmation.eligible) {
+        // The debit transaction already fences the claim, so this only
+        // compensates legacy or externally published payment results. The
+        // refund is committed before the caller receives a failure.
+        await this.repository.refundOrder(payment.orderId);
+        throw new ConflictException(
+          `Order ${payment.orderId} is no longer available for payment`,
+        );
+      }
+    }
+
+    await this.publishPaymentResult(payment);
   }
 
   private async publishPaymentResult(payment: PaymentEntity): Promise<void> {
