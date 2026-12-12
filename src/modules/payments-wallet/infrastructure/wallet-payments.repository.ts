@@ -1,4 +1,4 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import { ConflictException, Inject, Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { PaymentStatus } from '../domain/payment-status.js';
 import { WalletTransactionType } from '../domain/wallet-transaction-type.js';
@@ -9,8 +9,13 @@ import { EVENT_NAMES } from '../../../shared/events/event-names.js';
 import type {
   PaymentCompletedPayload,
   PaymentFailedPayload,
+  PaymentRefundedPayload,
 } from '../../../shared/events/event-payloads.js';
 import { appendOutboxEvent } from '../../../shared/events/outbox-event.store.js';
+import {
+  PAYMENT_CLAIM_PORT,
+  type PaymentClaimPort,
+} from '../../orders/application/ports/payment-claim.port.js';
 
 const MAX_POSTGRES_INTEGER = 2_147_483_647;
 
@@ -19,12 +24,16 @@ export interface PaymentCommand {
   orderId: string;
   userId: string;
   amountMinor: number;
-  canPay: boolean;
+  claimToken: string;
 }
 
 @Injectable()
 export class WalletPaymentsRepository {
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(
+    private readonly dataSource: DataSource,
+    @Inject(PAYMENT_CLAIM_PORT)
+    private readonly paymentClaims: PaymentClaimPort,
+  ) {}
 
   // Credits a user's wallet idempotently using a database transaction.
   async fundWallet(
@@ -123,12 +132,6 @@ export class WalletPaymentsRepository {
         );
       }
 
-      if (!command.canPay) {
-        throw new ConflictException(
-          `Order ${command.orderId} is not awaiting payment`,
-        );
-      }
-
       const wallet = await manager.findOne(WalletEntity, {
         where: { userId: command.userId },
         lock: { mode: 'pessimistic_write' },
@@ -139,35 +142,51 @@ export class WalletPaymentsRepository {
         (wallet !== null && wallet.balanceMinor >= command.amountMinor);
       let balanceAfterMinor: number | null = wallet?.balanceMinor ?? null;
 
-      if (completed && command.amountMinor > 0 && wallet) {
-        balanceAfterMinor = wallet.balanceMinor - command.amountMinor;
-        const updated = await manager.update(
-          WalletEntity,
-          {
-            userId: command.userId,
-            balanceMinor: wallet.balanceMinor,
-            version: wallet.version,
-          },
-          {
-            balanceMinor: balanceAfterMinor,
-            version: wallet.version + 1,
-          },
+      if (completed) {
+        // Fence the debit against the claim that authorized it. The order
+        // transition to PAID commits in this same transaction, so a stale
+        // claim, an expired order or a cancelled order can never be charged.
+        const confirmed = await this.paymentClaims.confirmPaid(
+          manager,
+          command.orderId,
+          command.claimToken,
         );
-        if (updated.affected !== 1) {
-          throw new Error(`Concurrent wallet update for ${command.userId}`);
+        if (!confirmed) {
+          throw new ConflictException(
+            `Order ${command.orderId} is no longer available for payment`,
+          );
         }
 
-        await manager.save(
-          WalletTransactionEntity,
-          manager.create(WalletTransactionEntity, {
-            userId: command.userId,
-            eventId: `payment-debit:${command.eventId}`,
-            type: WalletTransactionType.DEBIT,
-            amountMinor: command.amountMinor,
-            balanceAfterMinor,
-            orderId: command.orderId,
-          }),
-        );
+        if (command.amountMinor > 0 && wallet) {
+          balanceAfterMinor = wallet.balanceMinor - command.amountMinor;
+          const updated = await manager.update(
+            WalletEntity,
+            {
+              userId: command.userId,
+              balanceMinor: wallet.balanceMinor,
+              version: wallet.version,
+            },
+            {
+              balanceMinor: balanceAfterMinor,
+              version: wallet.version + 1,
+            },
+          );
+          if (updated.affected !== 1) {
+            throw new Error(`Concurrent wallet update for ${command.userId}`);
+          }
+
+          await manager.save(
+            WalletTransactionEntity,
+            manager.create(WalletTransactionEntity, {
+              userId: command.userId,
+              eventId: `payment-debit:${command.eventId}`,
+              type: WalletTransactionType.DEBIT,
+              amountMinor: command.amountMinor,
+              balanceAfterMinor,
+              orderId: command.orderId,
+            }),
+          );
+        }
       }
 
       const payment = manager.create(PaymentEntity, {
@@ -217,48 +236,51 @@ export class WalletPaymentsRepository {
         return false;
       }
 
-      if (payment.amountMinor === 0) {
+      if (payment.amountMinor > 0) {
+        const wallet = await manager.findOne(WalletEntity, {
+          where: { userId: payment.userId },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!wallet) {
+          throw new Error(`Wallet for ${payment.userId} was not found`);
+        }
+        if (wallet.balanceMinor > MAX_POSTGRES_INTEGER - payment.amountMinor) {
+          throw new ConflictException('Wallet balance limit would be exceeded');
+        }
+
+        const balanceAfterMinor = wallet.balanceMinor + payment.amountMinor;
         await manager.update(
-          PaymentEntity,
-          { id: payment.id, status: PaymentStatus.COMPLETED },
-          { status: PaymentStatus.REFUNDED },
+          WalletEntity,
+          { userId: payment.userId },
+          { balanceMinor: balanceAfterMinor, version: wallet.version + 1 },
         );
-        return true;
+        await manager.save(
+          WalletTransactionEntity,
+          manager.create(WalletTransactionEntity, {
+            userId: payment.userId,
+            eventId: `payment-refund:${payment.eventId}`,
+            type: WalletTransactionType.REFUND,
+            amountMinor: payment.amountMinor,
+            balanceAfterMinor,
+            orderId,
+          }),
+        );
       }
 
-      const wallet = await manager.findOne(WalletEntity, {
-        where: { userId: payment.userId },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!wallet) {
-        throw new Error(`Wallet for ${payment.userId} was not found`);
-      }
-      if (wallet.balanceMinor > MAX_POSTGRES_INTEGER - payment.amountMinor) {
-        throw new ConflictException('Wallet balance limit would be exceeded');
-      }
-
-      const balanceAfterMinor = wallet.balanceMinor + payment.amountMinor;
-      await manager.update(
-        WalletEntity,
-        { userId: payment.userId },
-        { balanceMinor: balanceAfterMinor, version: wallet.version + 1 },
-      );
-      await manager.save(
-        WalletTransactionEntity,
-        manager.create(WalletTransactionEntity, {
-          userId: payment.userId,
-          eventId: `payment-refund:${payment.eventId}`,
-          type: WalletTransactionType.REFUND,
-          amountMinor: payment.amountMinor,
-          balanceAfterMinor,
-          orderId,
-        }),
-      );
       await manager.update(
         PaymentEntity,
         { id: payment.id, status: PaymentStatus.COMPLETED },
         { status: PaymentStatus.REFUNDED },
       );
+
+      const refunded: PaymentRefundedPayload = {
+        eventId: `payment-refunded:${payment.eventId}`,
+        occurredAt: new Date().toISOString(),
+        orderId: payment.orderId,
+        userId: payment.userId,
+        amountMinor: payment.amountMinor,
+      };
+      await appendOutboxEvent(manager, EVENT_NAMES.PAYMENT_REFUNDED, refunded);
 
       return true;
     });
