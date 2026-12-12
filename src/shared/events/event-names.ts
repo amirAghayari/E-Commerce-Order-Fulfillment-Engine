@@ -13,6 +13,7 @@ export const EVENT_NAMES = {
   INVENTORY_INSUFFICIENT: 'inventory.insufficient',
   INVENTORY_RELEASED: 'inventory.released',
   PAYMENT_COMPLETED: 'payment.completed',
+  PAYMENT_REFUNDED: 'payment.refunded',
   PAYMENT_FAILED: 'payment.failed',
   SHIPMENT_DISPATCHED: 'shipment.dispatched',
 } as const;

@@ -28,6 +28,7 @@ export interface OrderExpiredPayload extends EventMetadata {
 export interface OrderPaymentClaimRequestedPayload extends EventMetadata {
   requestId: string;
   orderId: string;
+  paymentEventId?: string;
 }
 
 export interface OrderPaymentClaimedPayload extends EventMetadata {
@@ -43,6 +44,7 @@ export interface OrderPaymentRecoveryRequestedPayload extends EventMetadata {
 export interface OrderPaymentClaimResponse {
   requestId: string;
   claimed: boolean;
+  claimToken: string | null;
 }
 
 export interface OrderPaymentRecoveryResponse {
@@ -88,6 +90,8 @@ export interface OrderPaymentConfirmedResponse {
   requestId: string;
   eligible: boolean;
 }
+
+export type PaymentRefundedPayload = PaymentCompletedPayload;
 
 export interface PaymentFailedPayload extends EventMetadata {
   orderId: string;
@@ -137,6 +141,7 @@ export interface EventPayloads {
   [EVENT_NAMES.INVENTORY_INSUFFICIENT]: InventoryInsufficientPayload;
   [EVENT_NAMES.INVENTORY_RELEASED]: InventoryReleasedPayload;
   [EVENT_NAMES.PAYMENT_COMPLETED]: PaymentCompletedPayload;
+  [EVENT_NAMES.PAYMENT_REFUNDED]: PaymentRefundedPayload;
   [EVENT_NAMES.PAYMENT_FAILED]: PaymentFailedPayload;
   [EVENT_NAMES.SHIPMENT_DISPATCHED]: ShipmentDispatchedPayload;
   [EVENT_NAMES.CATALOG_PRICES_REQUESTED]: CatalogPricesRequestedPayload;
