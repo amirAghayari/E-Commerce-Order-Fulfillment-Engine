@@ -1,7 +1,9 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { randomUUID } from 'node:crypto';
+import { DataSource, EntityManager } from 'typeorm';
 import { Order, OrderStatus } from '../domain/order.js';
 import { OrderEntity } from './order.entity.js';
+import type { PaymentClaimResult } from '../application/ports/payment-claim.port.js';
 import { appendOutboxEvent } from '../../../shared/events/outbox-event.store.js';
 import { EVENT_NAMES } from '../../../shared/events/event-names.js';
 import type {
@@ -65,7 +67,9 @@ export class OrdersRepository {
           [input.userId, idempotency.key],
         );
         if (!existing[0] || existing[0].response == null) {
-          throw new Error('Idempotency record was not available after conflict');
+          throw new Error(
+            'Idempotency record was not available after conflict',
+          );
         }
 
         return {
@@ -198,6 +202,8 @@ export class OrdersRepository {
           status: aggregate.status,
           version: current.version + 1,
           paymentProcessingUntil: null,
+          paymentClaimToken: null,
+          paymentClaimEventId: null,
         },
       );
 
@@ -237,6 +243,8 @@ export class OrdersRepository {
           status: aggregate.status,
           version: current.version + 1,
           paymentProcessingUntil: null,
+          paymentClaimToken: null,
+          paymentClaimEventId: null,
           expiredAt,
         },
       );
@@ -255,7 +263,10 @@ export class OrdersRepository {
     });
   }
 
-  async claimPayment(orderId: string): Promise<boolean> {
+  async claimPayment(
+    orderId: string,
+    paymentEventId: string,
+  ): Promise<PaymentClaimResult> {
     return this.dataSource.transaction(async (manager) => {
       const current = await manager.findOne(OrderEntity, {
         where: { id: orderId },
@@ -265,18 +276,30 @@ export class OrdersRepository {
       if (!current)
         throw new NotFoundException(`Order ${orderId} was not found`);
       if (current.status === OrderStatus.PAYMENT_PROCESSING) {
-        return (
+        const active =
           current.paymentProcessingUntil !== null &&
-          current.paymentProcessingUntil.getTime() > Date.now()
-        );
+          current.paymentProcessingUntil.getTime() > Date.now();
+        if (
+          active &&
+          current.paymentClaimToken &&
+          current.paymentClaimEventId === paymentEventId
+        ) {
+          // Only the request that owns the active claim may retry with its
+          // token. A different payment request has to be rejected.
+          return { claimed: true, claimToken: current.paymentClaimToken };
+        }
+        return { claimed: false, claimToken: null };
       }
-      if (current.status !== OrderStatus.AWAITING_PAYMENT) return false;
+      if (current.status !== OrderStatus.AWAITING_PAYMENT) {
+        return { claimed: false, claimToken: null };
+      }
 
       const aggregate = new Order(current.status);
       aggregate.transitionTo(OrderStatus.PAYMENT_PROCESSING);
       const processingUntil = new Date(
         Date.now() + PAYMENT_PROCESSING_TIMEOUT_MS,
       );
+      const claimToken = randomUUID();
       const result = await manager.update(
         OrderEntity,
         { id: orderId, status: current.status, version: current.version },
@@ -284,6 +307,8 @@ export class OrdersRepository {
           status: aggregate.status,
           version: current.version + 1,
           paymentProcessingUntil: processingUntil,
+          paymentClaimToken: claimToken,
+          paymentClaimEventId: paymentEventId,
         },
       );
       if (result.affected !== 1) {
@@ -298,8 +323,63 @@ export class OrdersRepository {
         orderId,
         processingUntil: processingUntil.toISOString(),
       });
-      return true;
+      return { claimed: true, claimToken };
     });
+  }
+
+  // Completes the payment transition inside the caller's transaction. The
+  // wallet debit and this update commit together, so an expired, cancelled or
+  // reclaimed order can never be charged successfully.
+  async confirmPaid(
+    manager: EntityManager,
+    orderId: string,
+    claimToken: string,
+  ): Promise<boolean> {
+    const current = await manager.findOne(OrderEntity, {
+      where: { id: orderId },
+      lock: { mode: 'pessimistic_write' },
+    });
+    if (!current) {
+      throw new NotFoundException(`Order ${orderId} was not found`);
+    }
+    if (
+      current.status === OrderStatus.PAID ||
+      current.status === OrderStatus.SHIPPED
+    ) {
+      return true;
+    }
+    if (
+      current.status !== OrderStatus.PAYMENT_PROCESSING ||
+      current.paymentClaimToken !== claimToken ||
+      current.paymentProcessingUntil === null ||
+      current.paymentProcessingUntil.getTime() <= Date.now()
+    ) {
+      return false;
+    }
+
+    const aggregate = new Order(current.status);
+    aggregate.transitionTo(OrderStatus.PAID);
+    const result = await manager.update(
+      OrderEntity,
+      {
+        id: orderId,
+        status: current.status,
+        version: current.version,
+        paymentClaimToken: claimToken,
+      },
+      {
+        status: aggregate.status,
+        version: current.version + 1,
+        paymentProcessingUntil: null,
+        paymentClaimToken: null,
+        paymentClaimEventId: null,
+      },
+    );
+    if (result.affected !== 1) {
+      throw new Error(`Concurrent state change detected for order ${orderId}`);
+    }
+
+    return true;
   }
 
   async failPayment(
@@ -328,6 +408,8 @@ export class OrdersRepository {
             status: aggregate.status,
             version: current.version + 1,
             paymentProcessingUntil: null,
+            paymentClaimToken: null,
+            paymentClaimEventId: null,
           },
         );
         if (result.affected !== 1) {
@@ -378,6 +460,8 @@ export class OrdersRepository {
           status: aggregate.status,
           version: current.version + 1,
           paymentProcessingUntil: null,
+          paymentClaimToken: null,
+          paymentClaimEventId: null,
           expiredAt,
         },
       );
@@ -429,6 +513,8 @@ export class OrdersRepository {
           status: aggregate.status,
           version: current.version + 1,
           paymentProcessingUntil: null,
+          paymentClaimToken: null,
+          paymentClaimEventId: null,
         },
       );
       if (result.affected !== 1) {
@@ -469,7 +555,7 @@ export class OrdersRepository {
   }
 
   private async expiredEvent(
-    manager: import('typeorm').EntityManager,
+    manager: EntityManager,
     order: OrderEntity,
   ): Promise<OrderExpiredPayload | null> {
     if (!order.expiredAt) return null;

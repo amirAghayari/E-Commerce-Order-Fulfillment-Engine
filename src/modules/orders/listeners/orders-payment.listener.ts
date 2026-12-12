@@ -50,7 +50,10 @@ export class OrdersPaymentListener {
   ): Promise<OrderPaymentClaimResponse> {
     return {
       requestId: event.requestId,
-      claimed: await this.orders.claimPayment(event.orderId),
+      ...(await this.orders.claimPayment(
+        event.orderId,
+        event.paymentEventId ?? event.eventId,
+      )),
     };
   }
 

@@ -41,6 +41,12 @@ export class OrderEntity {
   @Column({ name: 'expired_at', type: 'timestamptz', nullable: true })
   expiredAt!: Date | null;
 
+  @Column({ name: 'payment_claim_token', type: 'uuid', nullable: true })
+  paymentClaimToken!: string | null;
+
+  @Column({ name: 'payment_claim_event_id', type: 'text', nullable: true })
+  paymentClaimEventId!: string | null;
+
   @OneToMany(() => OrderItemEntity, (item) => item.order, { cascade: true })
   items!: Relation<OrderItemEntity[]>;
 

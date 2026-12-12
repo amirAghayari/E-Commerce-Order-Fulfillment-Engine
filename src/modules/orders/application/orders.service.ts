@@ -143,11 +143,16 @@ export class OrdersService {
   }
 
   async handlePaymentCompleted(orderId: string): Promise<void> {
-    await this.orders.markPaid(orderId);
+    const paid = await this.orders.markPaid(orderId);
+    if (!paid) {
+      throw new ConflictException(
+        `Order ${orderId} can no longer be marked as paid`,
+      );
+    }
   }
 
-  claimPayment(orderId: string): Promise<boolean> {
-    return this.orders.claimPayment(orderId);
+  claimPayment(orderId: string, paymentEventId: string) {
+    return this.orders.claimPayment(orderId, paymentEventId);
   }
 
   confirmPaymentForShipment(orderId: string): Promise<boolean> {
@@ -206,10 +211,11 @@ export class OrdersService {
               ? -1
               : left.productId > right.productId
                 ? 1
-                : 0) ||
-            left.quantity - right.quantity,
+                : 0) || left.quantity - right.quantity,
         ),
     };
-    return createHash('sha256').update(JSON.stringify(normalized)).digest('hex');
+    return createHash('sha256')
+      .update(JSON.stringify(normalized))
+      .digest('hex');
   }
 }

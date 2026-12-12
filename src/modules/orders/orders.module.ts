@@ -8,6 +8,8 @@ import { OrderItemEntity } from './infrastructure/order-item.entity.js';
 import { OrdersRepository } from './infrastructure/orders.repository.js';
 import { CatalogPricingAdapter } from './infrastructure/catalog-pricing.adapter.js';
 import { PRODUCT_PRICING_PORT } from './application/ports/product-pricing.port.js';
+import { PAYMENT_CLAIM_PORT } from './application/ports/payment-claim.port.js';
+import { OrderPaymentClaimAdapter } from './infrastructure/order-payment-claim.adapter.js';
 import { OrdersInventoryListener } from './listeners/orders-inventory.listener.js';
 import { OrdersPaymentListener } from './listeners/orders-payment.listener.js';
 
@@ -23,10 +25,16 @@ import { OrdersPaymentListener } from './listeners/orders-payment.listener.js';
     OrdersInventoryListener,
     OrdersPaymentListener,
     CatalogPricingAdapter,
+    OrderPaymentClaimAdapter,
     {
       provide: PRODUCT_PRICING_PORT,
       useExisting: CatalogPricingAdapter,
     },
+    {
+      provide: PAYMENT_CLAIM_PORT,
+      useExisting: OrderPaymentClaimAdapter,
+    },
   ],
+  exports: [PAYMENT_CLAIM_PORT],
 })
 export class OrdersModule {}

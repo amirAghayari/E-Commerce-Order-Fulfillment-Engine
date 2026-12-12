@@ -24,4 +24,10 @@ export class OrdersInventoryListener {
   ): Promise<void> {
     await this.orders.handleInventoryInsufficient(event.orderId);
   }
+
+  @OnEvent(EVENT_NAMES.INVENTORY_RELEASED, { suppressErrors: false })
+  handleInventoryReleased(): void {
+    // Catalog owns the release transaction. This listener acknowledges the
+    // event so outbox delivery has a registered consumer.
+  }
 }
