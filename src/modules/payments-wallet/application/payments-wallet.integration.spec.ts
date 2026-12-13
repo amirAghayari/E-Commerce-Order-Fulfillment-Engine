@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { Test, TestingModule } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { OrderStatus } from '../../orders/domain/order.js';
+import { OrderStatus } from '../../../shared/contracts/order-status.js';
 import { OrderEntity } from '../../orders/infrastructure/order.entity.js';
 import { OrderItemEntity } from '../../orders/infrastructure/order-item.entity.js';
 import { OrdersModule } from '../../orders/orders.module.js';

@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { EVENT_NAMES } from '../../../shared/events/event-names.js';
 import { EventBusService } from '../../../shared/events/event-bus.service.js';
 import type { OrderPaymentDetailsResponse } from '../../../shared/events/event-payloads.js';
-import { OrderStatus } from '../../orders/domain/order.js';
+import { OrderStatus } from '../../../shared/contracts/order-status.js';
 import { PaymentStatus } from '../domain/payment-status.js';
 import { WalletPaymentsRepository } from '../infrastructure/wallet-payments.repository.js';
 import type { PaymentEntity } from '../infrastructure/payment.entity.js';

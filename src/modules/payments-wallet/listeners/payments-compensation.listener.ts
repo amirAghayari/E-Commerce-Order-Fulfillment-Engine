@@ -5,7 +5,7 @@ import type {
   OrderCancelledPayload,
   OrderExpiredPayload,
 } from '../../../shared/events/event-payloads.js';
-import { OrderStatus } from '../../orders/domain/order.js';
+import { OrderStatus } from '../../../shared/contracts/order-status.js';
 import { PaymentsWalletService } from '../application/payments-wallet.service.js';
 
 @Injectable()

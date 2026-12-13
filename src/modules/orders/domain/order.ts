@@ -1,13 +1,6 @@
-export enum OrderStatus {
-  PENDING = 'PENDING',
-  AWAITING_PAYMENT = 'AWAITING_PAYMENT',
-  PAYMENT_PROCESSING = 'PAYMENT_PROCESSING',
-  FAILED = 'FAILED',
-  EXPIRED = 'EXPIRED',
-  PAID = 'PAID',
-  SHIPPED = 'SHIPPED',
-  CANCELLED = 'CANCELLED',
-}
+import { OrderStatus } from '../../../shared/contracts/order-status.js';
+
+export { OrderStatus };
 
 export const ALLOWED_ORDER_TRANSITIONS: Readonly<
   Record<OrderStatus, readonly OrderStatus[]>

@@ -21,6 +21,7 @@ import { EngagementNotificationEntity } from '../../engagement/infrastructure/en
 import { LoyaltyPointEntity } from '../../engagement/infrastructure/loyalty-point.entity.js';
 import { HardenOrderProcessing1765020000000 } from '../../../shared/database/migrations/1765020000000-HardenOrderProcessing.js';
 import { HardenFulfillmentConcurrency1765040000000 } from '../../../shared/database/migrations/1765040000000-HardenFulfillmentConcurrency.js';
+import { RemoveCrossModuleOrderForeignKeys1765050000000 } from '../../../shared/database/migrations/1765050000000-RemoveCrossModuleOrderForeignKeys.js';
 
 const databaseUrl = process.env.CATALOG_TEST_DATABASE_URL;
 const describeWithDatabase = databaseUrl ? describe : describe.skip;
@@ -62,6 +63,7 @@ describeWithDatabase('Shipping integration (PostgreSQL)', () => {
         CreateEngagementRecords1765010000000,
         HardenOrderProcessing1765020000000,
         HardenFulfillmentConcurrency1765040000000,
+        RemoveCrossModuleOrderForeignKeys1765050000000,
       ],
       extra: { options: `-c search_path=${schemaName}` },
       synchronize: false,
@@ -100,6 +102,24 @@ describeWithDatabase('Shipping integration (PostgreSQL)', () => {
     await dataSource.query(
       'TRUNCATE engagement_notifications, loyalty_points, shipments, order_items, orders CASCADE',
     );
+  });
+
+  it('does not retain cross-module foreign keys to orders', async () => {
+    const foreignKeys: Array<{ table_name: string }> = await dataSource.query(
+      `SELECT child.relname AS table_name
+       FROM pg_constraint AS foreign_key
+       JOIN pg_class AS child ON child.oid = foreign_key.conrelid
+       JOIN pg_namespace AS child_schema ON child_schema.oid = child.relnamespace
+       JOIN pg_class AS parent ON parent.oid = foreign_key.confrelid
+       WHERE foreign_key.contype = 'f'
+         AND child_schema.nspname = current_schema()
+         AND child.relname::text = ANY($1::text[])
+         AND parent.relnamespace = child_schema.oid
+         AND parent.relname = 'orders'`,
+      [['shipments', 'loyalty_points', 'engagement_notifications']],
+    );
+
+    expect(foreignKeys).toEqual([]);
   });
 
   afterAll(async () => {
