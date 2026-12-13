@@ -22,7 +22,9 @@ import { OrdersService } from '../application/orders.service.js';
 export class OrdersPaymentListener {
   constructor(private readonly orders: OrdersService) {}
 
-  @OnEvent(EVENT_NAMES.ORDER_PAYMENT_DETAILS_REQUESTED)
+  @OnEvent(EVENT_NAMES.ORDER_PAYMENT_DETAILS_REQUESTED, {
+    suppressErrors: false,
+  })
   async getPaymentDetails(
     event: OrderPaymentDetailsRequestedPayload,
   ): Promise<OrderPaymentDetailsResponse> {
@@ -32,7 +34,7 @@ export class OrdersPaymentListener {
     };
   }
 
-  @OnEvent(EVENT_NAMES.ORDER_EXPIRATION_REQUESTED)
+  @OnEvent(EVENT_NAMES.ORDER_EXPIRATION_REQUESTED, { suppressErrors: false })
   async expireOrderIfAwaitingPayment(
     event: OrderExpirationRequestedPayload,
   ): Promise<OrderExpirationResponse> {
@@ -74,7 +76,7 @@ export class OrdersPaymentListener {
     await this.orders.handlePaymentCompleted(event.orderId);
   }
 
-  @OnEvent(EVENT_NAMES.ORDER_PAYMENT_CONFIRMED)
+  @OnEvent(EVENT_NAMES.ORDER_PAYMENT_CONFIRMED, { suppressErrors: false })
   async confirmPaymentForShipment(
     event: OrderPaymentConfirmedPayload,
   ): Promise<OrderPaymentConfirmedResponse> {

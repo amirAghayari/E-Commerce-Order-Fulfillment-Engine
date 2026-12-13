@@ -11,7 +11,7 @@ import { CatalogInventoryService } from '../application/catalog-inventory.servic
 export class CatalogPricingListener {
   constructor(private readonly catalogInventory: CatalogInventoryService) {}
 
-  @OnEvent(EVENT_NAMES.CATALOG_PRICES_REQUESTED)
+  @OnEvent(EVENT_NAMES.CATALOG_PRICES_REQUESTED, { suppressErrors: false })
   async getProductPrices(
     request: CatalogPricesRequestedPayload,
   ): Promise<CatalogPricesResponse> {
