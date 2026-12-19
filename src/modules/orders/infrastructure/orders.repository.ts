@@ -1,6 +1,11 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { DataSource, EntityManager } from 'typeorm';
+import { IdempotencyService } from '../../../shared/idempotency/idempotency.service.js';
 import { Order, OrderStatus } from '../domain/order.js';
 import { OrderEntity } from './order.entity.js';
 import type { PaymentClaimResult } from '../application/ports/payment-claim.port.js';
@@ -43,7 +48,10 @@ interface ICreateOrderResult {
 
 @Injectable()
 export class OrdersRepository {
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly idempotency: IdempotencyService,
+  ) {}
 
   create(
     input: ICreateOrderRecord,
@@ -178,8 +186,21 @@ export class OrdersRepository {
   async transition(
     orderId: string,
     targetStatus: OrderStatus,
+    eventId: string,
+    eventName: string,
+    consumerName: string,
   ): Promise<boolean> {
     return this.dataSource.transaction(async (manager) => {
+      if (
+        !(await this.idempotency.claim(
+          manager,
+          eventId,
+          eventName,
+          consumerName,
+        ))
+      ) {
+        return false;
+      }
       const current = await manager.findOne(OrderEntity, {
         where: { id: orderId },
         lock: { mode: 'pessimistic_write' }, // `pessimistic_write` lock ensures that no other transaction can modify the row until the current transaction is complete
@@ -388,6 +409,16 @@ export class OrdersRepository {
     occurredAt: string,
   ): Promise<boolean> {
     return this.dataSource.transaction(async (manager) => {
+      if (
+        !(await this.idempotency.claim(
+          manager,
+          eventId,
+          EVENT_NAMES.PAYMENT_FAILED,
+          'orders.payment-failed',
+        ))
+      ) {
+        return false;
+      }
       const current = await manager.findOne(OrderEntity, {
         where: { id: orderId },
         lock: { mode: 'pessimistic_write' },
@@ -481,8 +512,17 @@ export class OrdersRepository {
     });
   }
 
-  async markPaid(orderId: string): Promise<boolean> {
+  async markPaid(orderId: string, eventId?: string): Promise<boolean> {
     return this.dataSource.transaction(async (manager) => {
+      if (eventId) {
+        const claimed = await this.idempotency.claim(
+          manager,
+          eventId,
+          EVENT_NAMES.PAYMENT_COMPLETED,
+          'orders.payment-completed',
+        );
+        if (!claimed) return true;
+      }
       const current = await manager.findOne(OrderEntity, {
         where: { id: orderId },
         lock: { mode: 'pessimistic_write' },
@@ -501,6 +541,11 @@ export class OrdersRepository {
         current.status !== OrderStatus.AWAITING_PAYMENT &&
         current.status !== OrderStatus.PAYMENT_PROCESSING
       ) {
+        if (eventId) {
+          throw new ConflictException(
+            `Order ${orderId} can no longer be marked as paid`,
+          );
+        }
         return false;
       }
 
@@ -527,8 +572,18 @@ export class OrdersRepository {
     });
   }
 
-  async markShipped(orderId: string): Promise<void> {
+  async markShipped(orderId: string, eventId: string): Promise<void> {
     return this.dataSource.transaction(async (manager) => {
+      if (
+        !(await this.idempotency.claim(
+          manager,
+          eventId,
+          EVENT_NAMES.SHIPMENT_DISPATCHED,
+          'orders.shipment-dispatched',
+        ))
+      ) {
+        return;
+      }
       const current = await manager.findOne(OrderEntity, {
         where: { id: orderId },
         lock: { mode: 'pessimistic_write' },

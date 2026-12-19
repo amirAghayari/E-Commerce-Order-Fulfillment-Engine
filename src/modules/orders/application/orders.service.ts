@@ -120,12 +120,28 @@ export class OrdersService {
     return this.toResponse(order);
   }
 
-  async handleInventoryReserved(orderId: string): Promise<void> {
-    await this.orders.transition(orderId, OrderStatus.AWAITING_PAYMENT);
+  async handleInventoryReserved(
+    event: { eventId: string; orderId: string },
+  ): Promise<void> {
+    await this.orders.transition(
+      event.orderId,
+      OrderStatus.AWAITING_PAYMENT,
+      event.eventId,
+      EVENT_NAMES.INVENTORY_RESERVED,
+      'orders.inventory-reserved',
+    );
   }
 
-  async handleInventoryInsufficient(orderId: string): Promise<void> {
-    await this.orders.transition(orderId, OrderStatus.FAILED);
+  async handleInventoryInsufficient(
+    event: { eventId: string; orderId: string },
+  ): Promise<void> {
+    await this.orders.transition(
+      event.orderId,
+      OrderStatus.FAILED,
+      event.eventId,
+      EVENT_NAMES.INVENTORY_INSUFFICIENT,
+      'orders.inventory-insufficient',
+    );
   }
 
   async getPaymentDetails(orderId: string) {
@@ -142,8 +158,11 @@ export class OrdersService {
     };
   }
 
-  async handlePaymentCompleted(orderId: string): Promise<void> {
-    const paid = await this.orders.markPaid(orderId);
+  async handlePaymentCompleted(
+    orderId: string,
+    eventId: string,
+  ): Promise<void> {
+    const paid = await this.orders.markPaid(orderId, eventId);
     if (!paid) {
       throw new ConflictException(
         `Order ${orderId} can no longer be marked as paid`,
@@ -159,8 +178,11 @@ export class OrdersService {
     return this.orders.markPaid(orderId);
   }
 
-  handleShipmentDispatched(orderId: string): Promise<void> {
-    return this.orders.markShipped(orderId);
+  handleShipmentDispatched(
+    orderId: string,
+    eventId: string,
+  ): Promise<void> {
+    return this.orders.markShipped(orderId, eventId);
   }
 
   async handlePaymentFailed(

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
+import { IdempotencyService } from '../../../shared/idempotency/idempotency.service.js';
 import { EngagementNotificationEntity } from './engagement-notification.entity.js';
 import { LoyaltyPointEntity } from './loyalty-point.entity.js';
 import { EVENT_NAMES } from '../../../shared/events/event-names.js';
@@ -12,10 +13,23 @@ import type {
 
 @Injectable()
 export class EngagementRepository {
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly idempotency: IdempotencyService,
+  ) {}
 
   recordPaymentCompleted(event: PaymentCompletedPayload): Promise<void> {
     return this.dataSource.transaction(async (manager) => {
+      if (
+        !(await this.idempotency.claim(
+          manager,
+          event.eventId,
+          EVENT_NAMES.PAYMENT_COMPLETED,
+          'engagement.payment-completed',
+        ))
+      ) {
+        return;
+      }
       await manager
         .getRepository(LoyaltyPointEntity)
         .createQueryBuilder()
@@ -37,6 +51,16 @@ export class EngagementRepository {
 
   recordPaymentRefunded(event: PaymentRefundedPayload): Promise<void> {
     return this.dataSource.transaction(async (manager) => {
+      if (
+        !(await this.idempotency.claim(
+          manager,
+          event.eventId,
+          EVENT_NAMES.PAYMENT_REFUNDED,
+          'engagement.payment-refunded',
+        ))
+      ) {
+        return;
+      }
       await manager.delete(LoyaltyPointEntity, { orderId: event.orderId });
       await this.recordNotification(
         manager,
@@ -52,6 +76,16 @@ export class EngagementRepository {
 
   recordOrderExpired(event: OrderExpiredPayload): Promise<void> {
     return this.dataSource.transaction(async (manager) => {
+      if (
+        !(await this.idempotency.claim(
+          manager,
+          event.eventId,
+          EVENT_NAMES.ORDER_EXPIRED,
+          'engagement.order-expired',
+        ))
+      ) {
+        return;
+      }
       await this.recordNotification(
         manager,
         event.eventId,
@@ -66,6 +100,16 @@ export class EngagementRepository {
 
   recordShipmentDispatched(event: ShipmentDispatchedPayload): Promise<void> {
     return this.dataSource.transaction(async (manager) => {
+      if (
+        !(await this.idempotency.claim(
+          manager,
+          event.eventId,
+          EVENT_NAMES.SHIPMENT_DISPATCHED,
+          'engagement.shipment-dispatched',
+        ))
+      ) {
+        return;
+      }
       await this.recordNotification(
         manager,
         event.eventId,

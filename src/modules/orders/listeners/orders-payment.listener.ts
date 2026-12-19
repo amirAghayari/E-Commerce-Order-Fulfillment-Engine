@@ -73,7 +73,7 @@ export class OrdersPaymentListener {
 
   @OnEvent(EVENT_NAMES.PAYMENT_COMPLETED, { suppressErrors: false })
   async handlePaymentCompleted(event: PaymentCompletedPayload): Promise<void> {
-    await this.orders.handlePaymentCompleted(event.orderId);
+    await this.orders.handlePaymentCompleted(event.orderId, event.eventId);
   }
 
   @OnEvent(EVENT_NAMES.ORDER_PAYMENT_CONFIRMED, { suppressErrors: false })
@@ -90,7 +90,7 @@ export class OrdersPaymentListener {
   async handleShipmentDispatched(
     event: ShipmentDispatchedPayload,
   ): Promise<void> {
-    await this.orders.handleShipmentDispatched(event.orderId);
+    await this.orders.handleShipmentDispatched(event.orderId, event.eventId);
   }
 
   @OnEvent(EVENT_NAMES.PAYMENT_FAILED, { suppressErrors: false })

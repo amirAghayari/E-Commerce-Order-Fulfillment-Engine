@@ -15,14 +15,14 @@ export class OrdersInventoryListener {
   async handleInventoryReserved(
     event: InventoryReservedPayload,
   ): Promise<void> {
-    await this.orders.handleInventoryReserved(event.orderId);
+    await this.orders.handleInventoryReserved(event);
   }
 
   @OnEvent(EVENT_NAMES.INVENTORY_INSUFFICIENT, { suppressErrors: false })
   async handleInventoryInsufficient(
     event: InventoryInsufficientPayload,
   ): Promise<void> {
-    await this.orders.handleInventoryInsufficient(event.orderId);
+    await this.orders.handleInventoryInsufficient(event);
   }
 
   @OnEvent(EVENT_NAMES.INVENTORY_RELEASED, { suppressErrors: false })

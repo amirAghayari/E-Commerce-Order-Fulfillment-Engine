@@ -54,6 +54,7 @@ export class StockReservationRepository {
       const claimed = await this.idempotency.claim(
         manager,
         metadata.eventId,
+        EVENT_NAMES.ORDER_PLACED,
         RESERVE_HANDLER,
       );
 

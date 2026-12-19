@@ -3,6 +3,8 @@ import { EVENT_NAMES } from './event-names.js';
 export interface EventMetadata {
   eventId: string;
   occurredAt: string;
+  aggregateId?: string;
+  aggregateSequence?: string;
 }
 
 export interface OrderItemPayload {

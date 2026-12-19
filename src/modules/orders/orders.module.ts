@@ -12,11 +12,13 @@ import { PAYMENT_CLAIM_PORT } from './application/ports/payment-claim.port.js';
 import { OrderPaymentClaimAdapter } from './infrastructure/order-payment-claim.adapter.js';
 import { OrdersInventoryListener } from './listeners/orders-inventory.listener.js';
 import { OrdersPaymentListener } from './listeners/orders-payment.listener.js';
+import { IdempotencyModule } from '../../shared/idempotency/idempotency.module.js';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([OrderEntity, OrderItemEntity]),
     EventsModule,
+    IdempotencyModule,
   ],
   controllers: [OrdersController],
   providers: [
