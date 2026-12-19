@@ -22,6 +22,8 @@ import { LoyaltyPointEntity } from '../../engagement/infrastructure/loyalty-poin
 import { HardenOrderProcessing1765020000000 } from '../../../shared/database/migrations/1765020000000-HardenOrderProcessing.js';
 import { HardenFulfillmentConcurrency1765040000000 } from '../../../shared/database/migrations/1765040000000-HardenFulfillmentConcurrency.js';
 import { RemoveCrossModuleOrderForeignKeys1765050000000 } from '../../../shared/database/migrations/1765050000000-RemoveCrossModuleOrderForeignKeys.js';
+import { CreateProcessedEvents1764960000000 } from '../../../shared/database/migrations/1764960000000-CreateProcessedEvents.js';
+import { HardenEventDelivery1765060000000 } from '../../../shared/database/migrations/1765060000000-HardenEventDelivery.js';
 
 const databaseUrl = process.env.CATALOG_TEST_DATABASE_URL;
 const describeWithDatabase = databaseUrl ? describe : describe.skip;
@@ -64,6 +66,8 @@ describeWithDatabase('Shipping integration (PostgreSQL)', () => {
         HardenOrderProcessing1765020000000,
         HardenFulfillmentConcurrency1765040000000,
         RemoveCrossModuleOrderForeignKeys1765050000000,
+        CreateProcessedEvents1764960000000,
+        HardenEventDelivery1765060000000,
       ],
       extra: { options: `-c search_path=${schemaName}` },
       synchronize: false,
@@ -96,6 +100,9 @@ describeWithDatabase('Shipping integration (PostgreSQL)', () => {
 
     dataSource = moduleRef.get(DataSource);
     eventBus = moduleRef.get(EventBusService);
+    moduleRef
+      .get(EventEmitter2)
+      .on(EVENT_NAMES.ORDER_PAYMENT_CLAIMED, () => undefined);
   });
 
   beforeEach(async () => {
@@ -209,7 +216,7 @@ describeWithDatabase('Shipping integration (PostgreSQL)', () => {
     }
   });
 
-  it('continues payment and shipping when Engagement handlers fail', async () => {
+  it('keeps later order events behind a failed payment consumer', async () => {
     const order = await dataSource.getRepository(OrderEntity).save({
       userId: 'shipping-user',
       status: OrderStatus.AWAITING_PAYMENT,
@@ -223,29 +230,49 @@ describeWithDatabase('Shipping integration (PostgreSQL)', () => {
     const shipmentFailure = vi
       .spyOn(engagement, 'handleShipmentDispatched')
       .mockRejectedValue(new Error('simulated notification failure'));
+    const eventId = randomUUID();
 
     try {
       await expect(
         eventBus.emit(EVENT_NAMES.PAYMENT_COMPLETED, {
-          eventId: randomUUID(),
+          eventId,
           occurredAt: new Date().toISOString(),
           orderId: order.id,
           userId: order.userId,
           amountMinor: order.totalMinor,
         }),
-      ).resolves.toBeUndefined();
+      ).rejects.toThrow('simulated engagement failure');
+
+      const started = Date.now();
+      let shipmentCount = 0;
+      while (shipmentCount === 0 && Date.now() - started < 1000) {
+        shipmentCount = await dataSource
+          .getRepository(ShipmentEntity)
+          .countBy({ orderId: order.id });
+        if (shipmentCount === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+      }
 
       const updatedOrder = await dataSource
         .getRepository(OrderEntity)
         .findOneByOrFail({ id: order.id });
-      expect(updatedOrder.status).toBe(OrderStatus.SHIPPED);
-      expect(
-        await dataSource
-          .getRepository(ShipmentEntity)
-          .countBy({ orderId: order.id }),
-      ).toBe(1);
+      expect(updatedOrder.status).toBe(OrderStatus.PAID);
+      expect(shipmentCount).toBe(1);
       expect(paymentFailure).toHaveBeenCalledOnce();
-      expect(shipmentFailure).toHaveBeenCalledOnce();
+      expect(shipmentFailure).not.toHaveBeenCalled();
+      const eventState: Array<{
+        attempts: number;
+        delivered_at: Date | null;
+        dead_at: Date | null;
+      }> = await dataSource.query(
+        `SELECT attempts, delivered_at, dead_at
+         FROM outbox_events WHERE event_id = $1 AND event_name = $2`,
+        [eventId, EVENT_NAMES.PAYMENT_COMPLETED],
+      );
+      expect(eventState[0].attempts).toBeGreaterThanOrEqual(1);
+      expect(eventState[0].delivered_at).toBeNull();
+      expect(eventState[0].dead_at).toBeNull();
     } finally {
       paymentFailure.mockRestore();
       shipmentFailure.mockRestore();

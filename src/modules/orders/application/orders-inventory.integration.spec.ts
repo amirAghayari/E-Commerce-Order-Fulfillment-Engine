@@ -19,6 +19,7 @@ import { HardenOrderProcessing1765020000000 } from '../../../shared/database/mig
 import { CreateProcessedEvents1764960000000 } from '../../../shared/database/migrations/1764960000000-CreateProcessedEvents.js';
 import { CreateOrderIdempotency1765030000000 } from '../../../shared/database/migrations/1765030000000-CreateOrderIdempotency.js';
 import { HardenFulfillmentConcurrency1765040000000 } from '../../../shared/database/migrations/1765040000000-HardenFulfillmentConcurrency.js';
+import { HardenEventDelivery1765060000000 } from '../../../shared/database/migrations/1765060000000-HardenEventDelivery.js';
 
 const databaseUrl = process.env.CATALOG_TEST_DATABASE_URL;
 const describeWithDatabase = databaseUrl ? describe : describe.skip;
@@ -59,6 +60,7 @@ describeWithDatabase(
           HardenOrderProcessing1765020000000,
           CreateOrderIdempotency1765030000000,
           HardenFulfillmentConcurrency1765040000000,
+          HardenEventDelivery1765060000000,
         ],
         extra: { options: `-c search_path=${schemaName}` },
         synchronize: false,

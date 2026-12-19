@@ -20,6 +20,9 @@ import { HardenOrderProcessing1765020000000 } from '../../../shared/database/mig
 import { HardenFulfillmentConcurrency1765040000000 } from '../../../shared/database/migrations/1765040000000-HardenFulfillmentConcurrency.js';
 import { EVENT_NAMES } from '../../../shared/events/event-names.js';
 import { WalletPaymentsRepository } from '../infrastructure/wallet-payments.repository.js';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { CreateProcessedEvents1764960000000 } from '../../../shared/database/migrations/1764960000000-CreateProcessedEvents.js';
+import { HardenEventDelivery1765060000000 } from '../../../shared/database/migrations/1765060000000-HardenEventDelivery.js';
 
 const databaseUrl = process.env.CATALOG_TEST_DATABASE_URL;
 const describeWithDatabase = databaseUrl ? describe : describe.skip;
@@ -64,6 +67,8 @@ describeWithDatabase('PaymentsWallet integration (PostgreSQL)', () => {
         CreatePaymentsWallet1764990000000,
         HardenOrderProcessing1765020000000,
         HardenFulfillmentConcurrency1765040000000,
+        CreateProcessedEvents1764960000000,
+        HardenEventDelivery1765060000000,
       ],
       extra: { options: `-c search_path=${schemaName}` },
       synchronize: false,
@@ -97,6 +102,9 @@ describeWithDatabase('PaymentsWallet integration (PostgreSQL)', () => {
     payments = moduleRef.get(PaymentsWalletService);
     paymentsRepository = moduleRef.get(WalletPaymentsRepository);
     eventBus = moduleRef.get(EventBusService);
+    moduleRef
+      .get(EventEmitter2)
+      .on(EVENT_NAMES.ORDER_PAYMENT_CLAIMED, () => undefined);
   });
 
   beforeEach(async () => {

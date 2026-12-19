@@ -8,6 +8,9 @@ import { OrderItemEntity } from './order-item.entity.js';
 import { HardenOrderProcessing1765020000000 } from '../../../shared/database/migrations/1765020000000-HardenOrderProcessing.js';
 import { CreateOrderIdempotency1765030000000 } from '../../../shared/database/migrations/1765030000000-CreateOrderIdempotency.js';
 import { HardenFulfillmentConcurrency1765040000000 } from '../../../shared/database/migrations/1765040000000-HardenFulfillmentConcurrency.js';
+import { CreateProcessedEvents1764960000000 } from '../../../shared/database/migrations/1764960000000-CreateProcessedEvents.js';
+import { HardenEventDelivery1765060000000 } from '../../../shared/database/migrations/1765060000000-HardenEventDelivery.js';
+import { IdempotencyService } from '../../../shared/idempotency/idempotency.service.js';
 
 const databaseUrl = process.env.CATALOG_TEST_DATABASE_URL;
 const describeWithDatabase = databaseUrl ? describe : describe.skip;
@@ -40,6 +43,8 @@ describeWithDatabase('OrdersRepository (PostgreSQL)', () => {
         HardenOrderProcessing1765020000000,
         CreateOrderIdempotency1765030000000,
         HardenFulfillmentConcurrency1765040000000,
+        CreateProcessedEvents1764960000000,
+        HardenEventDelivery1765060000000,
       ],
       extra: { options: `-c search_path=${schemaName}` },
       synchronize: false,
@@ -47,7 +52,10 @@ describeWithDatabase('OrdersRepository (PostgreSQL)', () => {
     });
     await dataSource.initialize();
     await dataSource.runMigrations();
-    repository = new OrdersRepository(dataSource);
+    repository = new OrdersRepository(
+      dataSource,
+      new IdempotencyService(dataSource),
+    );
   });
 
   afterAll(async () => {

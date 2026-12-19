@@ -10,8 +10,11 @@ describe('EventBusService', () => {
   it('runs a handler only once when the same event is emitted twice', async () => {
     const processed = new Set<string>();
     const query = vi.fn(
-      async (_sql: string, [eventId, handlerName]: string[]) => {
-        const key = `${eventId}:${handlerName}`;
+      async (
+        _sql: string,
+        [eventId, eventName, handlerName]: string[],
+      ) => {
+        const key = `${eventId}:${eventName}:${handlerName}`;
         if (processed.has(key)) {
           return [];
         }
@@ -44,7 +47,12 @@ describe('EventBusService', () => {
     };
 
     emitter.on(EVENT_NAMES.ORDER_PLACED, (event: OrderPlacedPayload) =>
-      idempotency.runOnce(event.eventId, 'test-handler', handler),
+      idempotency.runOnce(
+        event.eventId,
+        EVENT_NAMES.ORDER_PLACED,
+        'test-handler',
+        handler,
+      ),
     );
 
     try {

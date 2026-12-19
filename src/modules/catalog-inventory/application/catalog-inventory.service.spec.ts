@@ -11,6 +11,7 @@ import { HardenOrderProcessing1765020000000 } from '../../../shared/database/mig
 import { CreateProcessedEvents1764960000000 } from '../../../shared/database/migrations/1764960000000-CreateProcessedEvents.js';
 import { HardenFulfillmentConcurrency1765040000000 } from '../../../shared/database/migrations/1765040000000-HardenFulfillmentConcurrency.js';
 import { IdempotencyService } from '../../../shared/idempotency/idempotency.service.js';
+import { HardenEventDelivery1765060000000 } from '../../../shared/database/migrations/1765060000000-HardenEventDelivery.js';
 
 const databaseUrl = process.env.CATALOG_TEST_DATABASE_URL;
 const describeWithDatabase = databaseUrl ? describe : describe.skip;
@@ -42,6 +43,7 @@ describeWithDatabase('CatalogInventoryService (PostgreSQL)', () => {
         CreateOrders1764980000000,
         HardenOrderProcessing1765020000000,
         HardenFulfillmentConcurrency1765040000000,
+        HardenEventDelivery1765060000000,
       ],
       extra: { options: `-c search_path=${schemaName}` },
       synchronize: false,

@@ -7,7 +7,7 @@ import { EngagementListener } from './engagement.listener.js';
 import { EngagementService } from '../application/engagement.service.js';
 
 describe('EngagementListener', () => {
-  it('suppresses engagement failures without blocking other listeners', async () => {
+  it('propagates engagement failures so the outbox can retry them', async () => {
     const engagement = {
       handlePaymentCompleted: vi
         .fn()
@@ -48,14 +48,14 @@ describe('EngagementListener', () => {
           userId: 'user-1',
           amountMinor: 1250,
         }),
-      ).resolves.toBeUndefined();
+      ).rejects.toThrow('simulated payment engagement failure');
       await expect(
         eventBus.emit(EVENT_NAMES.ORDER_EXPIRED, {
           eventId: 'expiry-event',
           occurredAt: new Date().toISOString(),
           orderId: 'order-2',
         }),
-      ).resolves.toBeUndefined();
+      ).rejects.toThrow('simulated expiry engagement failure');
       await expect(
         eventBus.emit(EVENT_NAMES.SHIPMENT_DISPATCHED, {
           eventId: 'shipment-event',
@@ -63,7 +63,7 @@ describe('EngagementListener', () => {
           orderId: 'order-3',
           trackingCode: 'TRK-123',
         }),
-      ).resolves.toBeUndefined();
+      ).rejects.toThrow('simulated shipment engagement failure');
 
       expect(engagement.handlePaymentCompleted).toHaveBeenCalledOnce();
       expect(engagement.handleOrderExpired).toHaveBeenCalledOnce();

@@ -24,6 +24,7 @@ import { HardenOrderProcessing1765020000000 } from '../../shared/database/migrat
 import { CreateProcessedEvents1764960000000 } from '../../shared/database/migrations/1764960000000-CreateProcessedEvents.js';
 import { CreateOrderIdempotency1765030000000 } from '../../shared/database/migrations/1765030000000-CreateOrderIdempotency.js';
 import { HardenFulfillmentConcurrency1765040000000 } from '../../shared/database/migrations/1765040000000-HardenFulfillmentConcurrency.js';
+import { HardenEventDelivery1765060000000 } from '../../shared/database/migrations/1765060000000-HardenEventDelivery.js';
 import {
   getOrderExpirationJobId,
   ORDER_EXPIRATIONS_QUEUE,
@@ -72,6 +73,7 @@ describeWithServices('Expirations integration (PostgreSQL and Redis)', () => {
         HardenOrderProcessing1765020000000,
         CreateOrderIdempotency1765030000000,
         HardenFulfillmentConcurrency1765040000000,
+        HardenEventDelivery1765060000000,
       ],
       extra: { options: `-c search_path=${schemaName}` },
       synchronize: false,
@@ -180,11 +182,15 @@ describeWithServices('Expirations integration (PostgreSQL and Redis)', () => {
       );
     });
 
-    const completedJob = await queue.getJob(getOrderExpirationJobId(order.id));
-    expect(
-      completedJob === undefined ||
-        (await completedJob.getState()) === 'completed',
-    ).toBe(true);
+    await waitFor(async () => {
+      const completedJob = await queue.getJob(
+        getOrderExpirationJobId(order.id),
+      );
+      return (
+        completedJob === undefined ||
+        (await completedJob.getState()) === 'completed'
+      );
+    });
   });
 
   it('removes the job for paid orders and leaves their reservation unchanged', async () => {
